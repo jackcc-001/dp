@@ -126,7 +126,7 @@ test('手机手帖与运营后台联调',async t=>{
     assert.deepEqual(restored.favorites,book.favorites)
     assert.deepEqual(restored.defaults,book.defaults)
   })
-  await t.test('旧页面不能清空新版收藏和收费设置，即使版本号一致',async()=>{
+  await t.test('字段不完整时不能清空新版收藏和收费设置，即使版本号一致',async()=>{
     for (const missing of ['favorites','defaults']) {
       const legacy={...book}
       delete legacy[missing]
@@ -136,6 +136,24 @@ test('手机手帖与运营后台联调',async t=>{
     const saved=await request('session',null,member)
     assert.equal(saved.revision,1)
     assert.deepEqual(saved.book,book)
+  })
+  await t.test('V3.3 旧页面修改档期时保留新版设置与收藏，拒绝跨账号、过期版本和有报价时换币',async()=>{
+    const {defaults,favorites,...legacy}=structuredClone(book)
+    legacy.blocks.push({id:'dayOff',title:'休息',date:'2026-12-22',region:{...legacy.region},start:720,end:900,buffer:30})
+    const edit={account:alice.username,revision:1,book:legacy}
+    await request('book',edit,other,409)
+    assert.equal((await request('book',edit,member)).revision,2)
+    await request('book',edit,member,409)
+    edit.revision=2
+    legacy.region.currency='CNY'
+    const conflict=await request('book',edit,member,409)
+    assert.match(conflict.error,/币种/)
+    const saved=await request('session',null,member)
+    assert.equal(saved.revision,2)
+    assert.deepEqual(saved.book.blocks,legacy.blocks)
+    assert.deepEqual(saved.book.defaults,defaults)
+    assert.deepEqual(saved.book.favorites,favorites)
+    assert.equal(saved.book.region.currency,'JPY')
   })
   await t.test('账号同步保留日本当地时间、人民币时薪和实际时长，拒绝不一致的总价',async()=>{
     const {book}=await request('session',null,other)
@@ -162,6 +180,24 @@ test('手机手帖与运营后台联调',async t=>{
     const final=(await request('session',null,other)).book.trips[0]
     assert.equal(final.billedMinutes,210)
     assert.equal(final.price,350)
+  })
+  await t.test('旧页面可连续保存和切换无报价的常用币种，早期页面不能改掉已有时薪',async()=>{
+    const {book,revision}=await request('session',null,other)
+    const {defaults,favorites,...legacy}=book
+    const change={account:bob.username,revision,book:legacy}
+    for(const currency of ['CNY','JPY']){
+      legacy.region.currency=currency
+      change.revision=(await request('book',change,other)).revision
+      const saved=await request('session',null,other)
+      assert.equal(saved.book.defaults.currency,currency)
+      assert.equal(saved.book.trips[0].region.currency,'CNY')
+    }
+    for(const field of ['billing','hourlyRate','billedMinutes'])delete legacy.trips[0][field]
+    assert.match((await request('book',change,other,409)).error,/按小时/)
+    const saved=await request('session',null,other)
+    assert.equal(saved.revision,change.revision)
+    assert.equal(saved.book.trips[0].billedMinutes,210)
+    assert.equal(saved.book.trips[0].hourlyRate,100)
   })
   await t.test('运营端只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
     admin=(await requestAdmin('login',{password:adminPassword})).cookie
@@ -257,9 +293,9 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal((await request('session',null,member)).account,alice.username)
     await request('logout',{},member)
     assert.equal((await request('session',null,member)).account,null)
-    await request('book',{account:alice.username,revision:1,book},member,401)
+    await request('book',{account:alice.username,revision:2,book},member,401)
     const relogin=await request('login',alice)
-    assert.equal(relogin.revision,1)
+    assert.equal(relogin.revision,2)
     assert.equal(relogin.book.profile.name,book.profile.name)
     await db.query("UPDATE sessions SET expires_at=now()-interval '1 hour'")
     await request('feedback',null,relogin.cookie,401)

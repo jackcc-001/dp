@@ -5,6 +5,8 @@ const HomeScreen=(()=>{
  const standalone=matchMedia('(display-mode: standalone)')
  const dismissedKey='walkbook-hide-install'
  const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+ const chromeOnApple=apple&&/CriOS\//i.test(navigator.userAgent)
+ const android=/Android/i.test(navigator.userAgent)
  const embedded=/MicroMessenger|Weibo|QQ\/|XiaoHongShu|BytedanceWebview|; wv\)/i.test(navigator.userAgent)
  let pending=null,installed=false,dismissed=false
  try{dismissed=localStorage.getItem(dismissedKey)==='1'}catch{}
@@ -46,22 +48,33 @@ const HomeScreen=(()=>{
   tell('已安装带路手帖')
  })
  standalone.addEventListener?.('change',sync)
+ function installSteps(){
+  const share=icon('share',18)+'「共享」'
+  const iosSteps=`<li>向下滑动共享菜单，有「查看更多」就点开，再选<strong>「添加到主屏幕」</strong>。</li>
+   <li>如有「作为网页 App 打开」，请开启，然后点「添加」。</li>`
+  const safari=['iPhone · Safari',`<li>点底部「…」再选${share}，也可以直接点工具栏的共享图标。</li>${iosSteps}`,
+   '找不到「添加到主屏幕」时，在共享菜单底部点「编辑操作」添加。']
+  const chrome=['iPhone · Chrome',`<li>点地址栏旁的${share}图标，形状是方框加向上箭头。</li>${iosSteps}`]
+  const google=['安卓 · Chrome',`<li>用 Chrome 打开手帖，点右上角「⋮」。</li>
+   <li>选<strong>「安装并创建快捷方式」</strong>，再点<strong>「安装」</strong>。</li>
+   <li>如果没有「安装」，选「创建快捷方式」，再点「添加」。</li>`,
+   '部分版本的入口叫「添加到主屏幕」或「安装应用」。']
+  const order=apple?(chromeOnApple?[chrome,safari,google]:[safari,chrome,google]):[google,safari,chrome]
+  return order.map(([name,steps,note],i)=>{
+   const body=`<ol>${steps}</ol>${note?'<p class="meta">'+note+'</p>':''}`
+   return i===0&&(apple||android)?`<section><h3>${name}</h3>${body}</section>`:
+    `<details><summary>${name}</summary>${body}</details>`
+  }).join('')
+ }
  function guide(){
   const address=location.origin+'/'
-  const ios=`<section><h3>iPhone · Safari</h3><ol>
-   <li>用 Safari 打开手帖，点${icon('share',16)}「共享」。</li>
-   <li>选「添加到主屏幕」，如有「作为网页 App 打开」请开启，再点「添加」。</li>
-  </ol></section>`
-  const android=`<section><h3>安卓 · Chrome</h3><ol>
-   <li>在 Chrome 右上角点「⋮」，选「添加到主屏幕」或「安装应用」。</li>
-   <li>按提示点「安装」或「创建快捷方式」。</li>
-  </ol></section>`
+  const switchTo=apple?'Safari 或 Chrome':android?'Chrome':'手机浏览器'
   modal('添加到手机桌面',`<div class="stack install-guide">
    <div class="inline"><img src="/icon-192.png" width="50" height="50" alt=""><div><h3>带路手帖</h3><p class="sub">下次点桌面图标，直接打开手帖。</p></div></div>
-   ${embedded?'<p class="tip">请从右上角菜单选「在浏览器中打开」，或复制下方网址到手机浏览器。</p>':''}
+   ${embedded?`<p class="tip">请从右上角菜单选「在浏览器中打开」，或复制下方网址到${switchTo} 打开。</p>`:''}
    <button type="button" class="primary wide" id="installNow" hidden>安装带路手帖</button>
    <p class="sub" id="installResult" role="status"></p>
-   ${apple?ios+android:android+ios}
+   <div class="install-steps">${installSteps()}</div>
    <div class="row"><span class="sub">${escapeText(address)}</span><button type="button" id="copyHome" class="secondary">复制网址</button></div>
    <p class="meta">打开手帖需要联网。${account?'如果提示登录，请使用原账号。':'不同浏览器或桌面应用可能不共用访客记录，切换前建议先导出备份。'}</p>
   </div>`)

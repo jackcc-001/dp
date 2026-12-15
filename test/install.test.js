@@ -47,3 +47,26 @@ test('内置浏览器提示换浏览器，独立窗口不再显示横幅',()=>{
  app.home.renderBanner()
  assert.equal(app.elements.installBanner.hidden,true)
 })
+
+test('iPhone 优先显示所在浏览器，Safari 与 Chrome 都能在共享菜单中找到主屏幕入口',()=>{
+ for(const [agent,browser] of [['Version/26.0 Mobile Safari/604.1','Safari'],['CriOS/145.0 Mobile Safari/604.1','Chrome']]){
+  const device=phone({userAgent:'Mozilla/5.0 (iPhone) '+agent})
+  device.home.guide()
+  const main=device.help().match(/<section>(.*?)<\/section>/s)[1]
+  assert.ok(main.includes('iPhone · '+browser))
+  assert.match(main,/共享.*查看更多.*添加到主屏幕.*作为网页 App 打开.*「添加」/s)
+  if(browser==='Safari')assert.match(main,/「…」.*编辑操作/s)
+  else assert.match(main,/地址栏旁.*向上箭头/)
+  assert.equal(device.elements.installNow.hidden,true)
+ }
+})
+
+test('小米等安卓以 Chrome 实际安装菜单为先，同时保留快捷方式及旧版入口',()=>{
+ const device=phone({userAgent:'Mozilla/5.0 (Linux; Android 15; Xiaomi) Chrome/147.0 Mobile Safari/537.36'})
+ device.home.guide()
+ const main=device.help().match(/<section>(.*?)<\/section>/s)[1]
+ assert.match(main,/安卓 · Chrome.*「⋮」.*「安装并创建快捷方式」.*「安装」.*「创建快捷方式」.*「添加」/s)
+ assert.match(main,/添加到主屏幕.*安装应用/)
+ assert.doesNotMatch(main,/Safari|共享/)
+ assert.equal(device.elements.installNow.hidden,true)
+})

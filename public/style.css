@@ -345,7 +345,7 @@ nav[hidden]{display:none}
 
 
 .home-links{display:flex;justify-content:space-around;align-items:center;margin-top:12px}
-.home-links .text{min-height:46px;font-size:.92rem}
+.home-links .text{flex:1;min-height:46px;font-size:.92rem}
 .home-links .text svg,.archive-lock svg{width:16px}
 .home-links .text+.text{position:relative}
 .welcome-body{padding-bottom:14px}
@@ -355,7 +355,7 @@ nav[hidden]{display:none}
 .history-note h3{font-size:1.18rem;margin:0 0 10px}
 .history-note p{color:#526c60;margin:7px auto;max-width:22em;line-height:1.7;text-wrap:balance}
 .history-note .pair{margin:22px 0 6px}
-.archive-lock{margin-top:10px}
+.no-records .archive-lock,.tip .archive-lock{margin-top:10px}
 .filter svg{height:14px;width:14px}
 .filter{gap:4px}
 .poster-shelf .preview-img{width:auto;max-width:100%;max-height:42dvh;margin:0 auto 15px;box-shadow:0 2px 9px #513a1414}
@@ -470,8 +470,15 @@ fieldset.fields{min-inline-size:0;margin:0;border:0;padding:0}
 .install-guide h3{font-size:1rem}
 .install-guide ol{margin:6px 0 0;padding-left:1.25em;font-size:.91rem;line-height:1.7}
 .install-guide ol svg{color:var(--green);margin-inline:4px}
+.install-steps section{padding-bottom:12px}
+.install-steps details{border-top:1px solid var(--edge)}
+.install-steps details[open]{padding-bottom:12px}
+.install-steps li+li{margin-top:6px}
+.install-steps strong{color:var(--green)}
+.install-steps .meta{margin-top:8px}
 .install-guide .row{background:#f6f8f5;padding:8px 12px;border-radius:14px}
 .install-guide .row button{flex-shrink:0;padding-inline:10px}
+.install-guide .row span{min-width:0;overflow-wrap:anywhere}
 #installResult:empty{display:none}
 @media(max-width:760px),(pointer:coarse){
  #installBanner{display:block}

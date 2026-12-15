@@ -5,9 +5,10 @@ const path = require('node:path')
 const {connect} = require('../lib/database')
 
 async function init(database) {
-  // 这里只解析随包的简单建表语句。任何外部输入都不参与生成 DDL。
+  // 只读取随包的 SQL。末尾每个 -- migration 后是一条完整语句，保留 DO 块内部的分号。
   const source = fs.readFileSync(path.join(__dirname,'../lib/schema.sql'),'utf8')
-  const statements = source.split(';').map(line => line.trim()).filter(Boolean)
+  const [schema, ...migrations] = source.split(/^-- migration$/m)
+  const statements = schema.split(';').concat(migrations).map(line => line.trim()).filter(Boolean)
   await database.migrate(statements)
 }
 async function initializeNeon() {

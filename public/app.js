@@ -812,7 +812,8 @@ function changed(message='',top=false,...features){
  sheet.close()
  save(...features);render()
  if(top)window.scrollTo(0,0)
- if(message)tell(message)
+ if(!account&&!storageOk)tell(guestWarning())
+ else if(message)tell(message)
 }
 function confirmAction(title,description,submit,callback){
  form(title,`<p>${escapeText(description)}</p>`,submit,callback,btn('close','先等等','plain'))
@@ -1277,7 +1278,7 @@ async function action(command){
  if(key==='install'){HomeScreen.guide();return}
  if(key==='dismissInstall'){HomeScreen.dismiss();return}
  if(key==='reviewDeposits'&&account){reviewDeposits(arg);return}
- if(['account','login','register','logout','backup','import','move','readImport','retry','reload','region','feedback','myFeedback','guestPrivacy'].includes(key)){await accountAction(key);return}
+ if(['account','login','register','logout','backup','import','move','legacyMove','legacyBackup','readImport','retry','reload','region','feedback','myFeedback','guestPrivacy'].includes(key)){await accountAction(key);return}
  if(key==='setFee'){setFee(t);return}
  if(key==='editDeposit'){editDeposit(t);return}
  if(key==='settle'){settleForm(t,arg);return}
@@ -1336,7 +1337,7 @@ async function action(command){
   stop.done=!stop.done
   save('trip');render()
   get('[data-do="visited:'+i+'"]')?.focus({preventScroll:true})
-  tell(stop.done?'已标记到过，再点可撤销':'已撤销到过标记')
+  tell(!account&&!storageOk?guestWarning():stop.done?'已标记到过，再点可撤销':'已撤销到过标记')
   return
  }
  if(key==='meetText'){meetText(t);return}
@@ -1377,6 +1378,7 @@ async function action(command){
   t.done=true
   if(!account)page=startPage()
   changed(account?'已收好，辛苦了':'',true,'trip')
+  if(!account&&!storageOk){t.done=false;db.id=t.id;page='walk';render();return}
   if(!account&&storageOk)signInForHistory('trips',true)
   return
  }

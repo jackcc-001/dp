@@ -3,6 +3,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { randomUUID, randomBytes } = require('node:crypto')
+const { readFileSync } = require('node:fs')
 const { PGlite } = require('@electric-sql/pglite')
 const { overview, features, analysis } = require('../lib/metrics')
 const { init } = require('../scripts/init')
@@ -165,6 +166,25 @@ test('运营统计按日本自然日和账号去重', async context => {
   })
 })
 
+async function activityCheck(db) {
+  const { rows } = await db.query(`
+    SELECT oid FROM pg_constraint
+    WHERE conrelid = 'activity'::regclass AND conname = 'activity_feature_check' AND convalidated
+  `)
+  assert.equal(rows.length, 1)
+  return rows[0].oid
+}
+
+test('SQL Editor 整份执行可初始化空库，重复执行保留同一个活动约束', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const schema = readFileSync(require.resolve('../lib/schema.sql'), 'utf8')
+  await db.exec(schema)
+  const installed = await activityCheck(db)
+  await db.exec(schema)
+  assert.equal(await activityCheck(db), installed)
+})
+
 test('旧库连续升级保留活动，新增事件按日去重，分析接口只允许管理员', async t => {
   const db = new PGlite()
   t.after(() => db.close())
@@ -189,7 +209,10 @@ test('旧库连续升级保留活动，新增事件按日去重，分析接口�
   const {today,sid}=authContext({headers:{...headers,cookie}},null,query,false,adminPassword)
   await query('INSERT INTO users VALUES ($1,$2::date - 9)',[userId,today])
   await query("INSERT INTO activity VALUES ($1,$2::date-1,'poster')",[userId,today])
+  const previous = await activityCheck(db)
   await init({migrate})
+  const installed = await activityCheck(db)
+  assert.notEqual(installed, previous)
   await query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 hour')",[sid,userId])
   async function request(path,body,session,status){
     const req={url:path,method:body?'POST':'GET',headers:{...headers,cookie:session},body}
@@ -205,6 +228,7 @@ test('旧库连续升级保留活动，新增事件按日去重，分析接口�
   await request('/api/activity',{feature:'trip_create',note:'隐私'},cookie,400)
   for(const feature of [...features,'trip_create'])await request('/api/activity',{feature},cookie,200)
   await init({migrate})
+  assert.equal(await activityCheck(db), installed)
   const [{n}]=await query('SELECT count(*)::int AS n FROM activity')
   assert.equal(n,features.length+1)
   await assert.rejects(query("INSERT INTO activity VALUES ($1,$2,'bad_feature')",[userId,today]), {code:'23514'})

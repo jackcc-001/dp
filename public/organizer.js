@@ -110,6 +110,7 @@ function favoriteEditor(item){
    if(item)Object.assign(item,data)
    else db.favorites.unshift({id:getId(),...data})
    save('favorite')
+   if(!account&&!storageOk){sheet.close();tell(guestWarning());return}
    favoriteList()
   },btn('favorites','返回','plain'))
  sheet.querySelector('[data-do="favorites"]').onclick=event=>{event.stopPropagation();favoriteList(query)}
@@ -118,6 +119,7 @@ function removeFavorite(item){
  form('移除收藏？',`<p>「${escapeText(item.title)}」将从收藏中移除，已安排的路线保持不变。</p>`,'确认移除',()=>{
   db.favorites=db.favorites.filter(entry=>entry!==item)
   save()
+  if(!account&&!storageOk){sheet.close();tell(guestWarning());return}
   favoriteList()
  },btn('favorites','先留着','plain'))
 }
