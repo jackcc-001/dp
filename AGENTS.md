@@ -47,12 +47,14 @@
 
 - 2026-12-16 V3.6.1 修复旧账号页面误算取消单。旧页读写保留完整归档，访客同号旧记录单独留存，新版切回前台核对空档和月报。Node.js 24 本机构建和 172 项测试通过。用 V3.5.2、V3.6.0 的实际脚本及内存库验证回退缓存恢复、并发、重试和原账，浏览器检查旧页更新及 320、390 像素窄屏。未推送或部署，未使用手机真机。
 
+- 2026-12-16 V3.6.2 空闲时自动更新，接续档期日期、行程与账单详情、列表筛选、滚动位置、月报和「我的」。编辑、未同步和反馈草稿暂缓更新。独立桌面窗口回收后仅在构建变化且账号一致时尝试接续。Node.js 24 本机构建及 185 项测试通过。用 320、375、390 像素浏览器窗口模拟连续发布，验证原页恢复和表单保护。桌面进程回收使用模拟测试，未推送、部署或进行手机真机测试。
+
 ## 开发入口
 
 - 手机端在 `public/`，入口为 `/`。运营后台在 `dashboard/`，由云函数按 `ADMIN_PATH` 提供，实际地址不要写入仓库。共享账目逻辑在 `public/book.js`，云函数入口在 `api/handle.js`，权限、数据库、反馈和统计在 `lib/`。
 - 常用设置和收藏见 `public/organizer.js`，空档计算和回复见 `public/availability.js`，月报见 `public/monthly.js`，后台汇总见 `lib/metrics.js`。统计功能名与 `lib/schema.sql` 中的约束同步更新。
 - 聊天识别、通勤预留和所选时段建单见 `public/intake.js`，普通收款与道别核对见 `public/quick-bill.js`。取消单同时保留 `done: true` 和 `cancelled: true`，只读归档，不参与档期或月报合计。账号按每次请求的 `X-Walkbook-Cancellations: 1` 返回全量，V3.6.0 仅在保存时传 `cancellations: 1`。旧页隐藏归档时使用独立的版本号区间，写回时还原真实版本并补齐归档，不修改数据库版本含义。访客主记录、取消单和冲突原件分开保存。仅含取消单的备份使用 `3-cancelled` 格式标记。
 - 地图选择见 `public/place-maps.js`。照片处理见 `public/favorite-photos.js` 和 `lib/photos.js`。手帖提交的 `placeDetails: 1` 用于区分能够编辑收藏详情的页面，兼容逻辑和旧版读写测试需要一同保留。
-- `public/updates.js` 负责更新提示。`scripts/release.js` 将公开资源、带版本标记的首页和 `version.json` 生成到 `dist/`，本机服务使用同样的生成逻辑。修改源码，不提交生成目录。新增由脚本或 CSS 单独引用的图片时，记得在发布清单中包含它并检查构建结果。
+- `public/updates.js` 负责检查版本、保护编辑并安全更新。`public/update-view.js` 在新会话读取成功后恢复浏览位置。搜索词仅在同一标签更新时短暂保留，不把浏览位置放进网址、云端手帖或备份。`scripts/release.js` 将公开资源、带版本标记的首页和 `version.json` 生成到 `dist/`，本机服务使用同样的生成逻辑。修改源码，不提交生成目录。新增由脚本或 CSS 单独引用的图片时，记得在发布清单中包含它并检查构建结果。
 - 本机使用 Node.js 24、PGlite。安装依赖用 `npm ci`，开发用 `npm run dev`，默认端口 51849。检查用 `npm run build` 和 `npm test`。本机测试与 Neon 数据隔离。
 - 部署采用 GitHub、Vercel Functions 和 Neon PostgreSQL。正式构建会初始化数据库，密钥使用 Vercel 环境变量。不要把本机数据目录或密钥上传到仓库。

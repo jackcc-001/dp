@@ -164,12 +164,13 @@ async function api(path,values){
  if(!response.ok)throw Error(result.error||'服务器暂时不可用。')
  return result
 }
-function useSession(session){
+function useSession(session,view){
  sessionChanged=false
  pendingFeatures.clear()
  recordedFeatures=new Set()
  feedbackDraft={category:'idea',message:''}
  account=session.account||''
+ if(typeof UpdateView!=='undefined')UpdateView.bind(account)
  revision=session.revision||0
  db=account?Book.read(session.book):guestBook()
  filters=archiveState()
@@ -179,13 +180,19 @@ function useSession(session){
  dirty=false
  sheet.close()
  sheet.replaceChildren()
+ const position=view?UpdateView.select(view):null
  render()
  window.scrollTo(0,0)
+ position?.()
  recordOpen()
 }
 async function boot(){
  if(!hosted)return useSession({})
- try{useSession(await api('session'))}
+ try{
+  const session=await api('session')
+  const view=typeof UpdateView!=='undefined'&&await UpdateView.take(session.account||'')
+  useSession(session,view)
+ }
  catch{
   get('#main').innerHTML=`<section class="card"><h2>暂时没连上手帖</h2><p>请确认服务已经启动，再重新加载。</p>${btn('reload','重新加载','primary')}</section>`
  }
@@ -257,6 +264,7 @@ async function flush(){
  }finally{
   saving=false
   status()
+  if(typeof PageUpdates!=='undefined')PageUpdates.retry()
  }
 }
 window.addEventListener('beforeunload',event=>{

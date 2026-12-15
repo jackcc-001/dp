@@ -137,7 +137,7 @@ const Monthly=(()=>{
   return sheet.querySelector('#monthlySelect')?.value||sheet.querySelector('#monthlyBack')?.dataset.month||''
  }
 
- function open(returnMonth){
+ function open(returnMonth,restoreCard=false){
   if(!account){signInForHistory('bills');return}
   const trips=db.trips.filter(t=>!isDemo(t.id))
   const current=today().slice(0,7)
@@ -160,11 +160,13 @@ const Monthly=(()=>{
    get('#monthlyBody').innerHTML=reportBody(result,previous)
    if(result.count)get('#monthlyCard').onclick=()=>card(result,()=>open(month))
    sheet.scrollTop=0
+   return result
   }
   prev.onclick=()=>draw(shift(select.value,-1))
   next.onclick=()=>draw(shift(select.value,1))
   select.onchange=()=>draw(select.value)
-  draw(returnMonth||filters.bills.month||current)
+  const result=draw(returnMonth||filters.bills.month||current)
+  if(restoreCard&&result.count)card(result,()=>open(result.month))
   if(!returnMonth)recordUse('month_report')
  }
 

@@ -5,7 +5,8 @@ const PageUpdates=(()=>{
  const {version,build}=document.documentElement.dataset
  const validBuild=value=>typeof value==='string'&&/^[a-f0-9]{20}$/.test(value)
  const enabled=validBuild(build)
- let latest=null,pending=null,leaving=false,lastCheck=0,interactions=0
+ let latest=null,pending=null,leaving=false,interactions=0
+ let deferred=false,retryTimer
  const different=()=>latest&&latest.build!==build
  const label=()=>latest.version===version?'手帖有更新':'可更新至 V'+latest.version
 
@@ -14,10 +15,22 @@ const PageUpdates=(()=>{
   if(feedbackDraft.message.trim())return '意见反馈里还有草稿，请先发送或清空再更新。'
   return ''
  }
- function idle(){
-  return !document.hidden&&!sheet.open&&!sheet.oncancel&&!sessionChanged&&!blocked()&&
-   (page==='welcome'||page==='walk')&&window.scrollY<10&&
-   !document.activeElement?.matches('input,textarea,select,[contenteditable]')
+ function safe(){
+  // 「我的」和月报可由最新手帖重建。其他弹窗可能有没提交的时段、照片或分享文字。
+  if(sheet.oncancel||sessionChanged||blocked())return false
+  if(sheet.open&&!get('#checkUpdate')&&!(typeof Monthly!=='undefined'&&Monthly.activeMonth()))return false
+  const focus=document.activeElement
+  return !focus?.matches('input:not([type="checkbox"]),textarea,select,[contenteditable]')||
+   focus.id==='month'||focus.id==='monthlySelect'
+ }
+ // 等表单关闭或最后一次写入得到确认后，空闲时再核对一次版本。
+ function retry(){
+  if(!deferred||leaving||pending||document.hidden||!safe())return
+  const start=interactions
+  clearTimeout(retryTimer)
+  retryTimer=setTimeout(()=>{
+   if(deferred&&start===interactions&&safe())check('resume')
+  },1200)
  }
  function display(message=''){
   const banner=get('#updateBanner')
@@ -56,10 +69,9 @@ const PageUpdates=(()=>{
  async function check(mode){
   if(!enabled||leaving||document.hidden||pending)return
   const manual=mode==='manual'||mode==='apply'
-  if(mode==='resume'&&Date.now()-lastCheck<10000)return
-  lastCheck=Date.now()
+  deferred=false
   const start=interactions
-  const auto=mode==='resume'&&idle()
+  const auto=(mode==='resume'||mode==='online')&&safe()
   const menu=sheet.open?get('#checkUpdate'):null
   pending=fetchRelease()
   display()
@@ -75,11 +87,21 @@ const PageUpdates=(()=>{
   // 请求往返期间可能已经开始填单或切到别的页面。旧首页未更新时不循环跳转。
   const untouched=start===interactions&&!document.hidden
   const sameView=menu?sheet.open&&menu===get('#checkUpdate'):!sheet.open
-  const apply=mode==='apply'&&untouched&&sameView&&!sheet.oncancel
-  const automatic=auto&&untouched&&idle()&&!url.searchParams.has('wbBuild')
-  if(!apply&&!automatic){display();return}
+  const apply=mode==='apply'&&untouched&&sameView&&!sheet.oncancel&&!sessionChanged
+  const canResume=!manual&&mode!=='verify'&&!url.searchParams.has('wbBuild')
+  const automatic=canResume&&auto&&untouched&&safe()
+  if(!apply&&!automatic){
+   deferred=canResume
+   display()
+   retry()
+   return
+  }
   const warning=blocked()
   if(warning||navigator.onLine===false){display(warning||'请联网后再更新。');return}
+  if((typeof UpdateView==='undefined'||!UpdateView.remember(latest.build))&&!apply){
+   display('暂时无法保留浏览位置，点「立即更新」可重新打开手帖。')
+   return
+  }
   leaving=true
   display('正在更新…')
   url.searchParams.set('wbBuild',latest.build)
@@ -96,16 +118,20 @@ const PageUpdates=(()=>{
    try{history.replaceState(history.state,'',url.href)}catch{} // 部分内置浏览器限制修改地址
   }
   get('#updateNow').onclick=()=>check('apply')
-  const touched=()=>{interactions++}
-  for(const event of ['pointerdown','keydown','input'])document.addEventListener(event,touched,true)
+  const touched=()=>{interactions++;retry()}
+  for(const event of ['pointerdown','keydown','input','change','wheel','touchmove'])document.addEventListener(event,touched,true)
+  document.addEventListener('focusout',()=>{if(deferred)queueMicrotask(retry)},true)
+  document.addEventListener('close',retry,true)
+  const background=()=>{if(!leaving&&typeof UpdateView!=='undefined')UpdateView.background(safe())}
   document.addEventListener('visibilitychange',()=>{
-   if(document.hidden)touched()
+   if(document.hidden){touched();background()}
    else check('resume')
   })
+  window.addEventListener('pagehide',background)
   window.addEventListener('pageshow',event=>{if(event.persisted)check('resume')})
   window.addEventListener('online',()=>check('online'))
   // 已经带着更新标记启动过一次时，只提示下一次更新，避免相邻部署来回跳转。
   check(target?'verify':'resume')
  }
- return {start,attachMenu}
+ return {start,attachMenu,retry}
 })()

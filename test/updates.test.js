@@ -9,7 +9,7 @@ const {setImmediate:tick}=require('node:timers/promises')
 const Book=require('../public/book')
 const Availability=require('../public/availability')
 
-const source=readFileSync(join(__dirname,'../public/updates.js'),'utf8')
+const source=['update-view','updates'].map(name=>readFileSync(join(__dirname,'../public/'+name+'.js'),'utf8')).join('\n')
 const current={version:'3.4.3',build:'a'.repeat(20)}
 const next={version:'3.4.4',build:'b'.repeat(20)}
 function client({target='',page='welcome',live=current}={}){
@@ -17,14 +17,23 @@ function client({target='',page='welcome',live=current}={}){
  const on=(name,fn)=>events[name]=fn
  const get=key=>nodes[key]||null
  for(const key of ['#updateBanner','#updateNote','#updateNow','#versionPanel'])nodes[key]={hidden:true}
- let now=100000
+ const entries=new Map()
+ const sessionStorage={
+  getItem:key=>entries.get(key)??null,
+  setItem:(key,value)=>entries.set(key,value),
+  removeItem:key=>entries.delete(key)
+ }
+ let timer
  const state={
-  URL,AbortSignal,get,escapeText:String,
+  URL,AbortSignal,get,escapeText:String,queueMicrotask,
+  setTimeout(fn){timer=fn},clearTimeout(){timer=null},
   document:{documentElement:{dataset:current},hidden:false,addEventListener:on},
-  window:{scrollY:0,addEventListener:on},navigator:{onLine:true},
+  window:{scrollY:0,addEventListener:on,sessionStorage},navigator:{onLine:true},
   location:{href:'https://example.org/?source=app'+(target?'&wbBuild='+target:''),replace:url=>urls.push(url)},
   history:{replaceState(a,b,url){state.location.href=url}},
-  Date:{now:()=>now},feedbackDraft:{message:''},account:'',page,
+  feedbackDraft:{message:''},account:'',page,day:'2026-12-24',
+  filters:{trips:{mode:'all',month:'',query:''},bills:{mode:'due',month:'2026-12',query:'测试名称'}},
+  trip:()=>({id:'selected'}),Monthly:{activeMonth:()=>nodes['#monthlySelect']?.value||''},
   sheet:{open:false},sessionChanged:false,saving:false,dirty:false,syncError:'',storageOk:true,
   fetch:async(url,options)=>{
    requests.push({url,options})
@@ -35,7 +44,9 @@ function client({target='',page='welcome',live=current}={}){
  }
  const app=runInNewContext(source+'\nPageUpdates',state)
  app.start()
- return {state,nodes,urls,requests,events,
+ return {state,nodes,urls,requests,events,app,
+  view:()=>JSON.parse(entries.values().next().value),
+  async idle(){const run=timer;timer=null;run?.();await tick()},
   release(value){live=value},
   menu(){
    state.sheet.open=true
@@ -47,7 +58,6 @@ function client({target='',page='welcome',live=current}={}){
   async resume(){
    state.document.hidden=true
    events.visibilitychange()
-   now+=30000
    state.document.hidden=false
    events.visibilitychange()
    events.pageshow({persisted:true})
@@ -105,12 +115,47 @@ test('新版会话、重新登录、唤醒和保存分别声明可读取取消�
  }
 })
 
-test('编辑弹窗、输入焦点、反馈草稿、未保存和已滚动页面都不会自动刷新',async()=>{
+test('唤醒档期、账单、详情或已滚动页面时自动更新，只在当前标签保存浏览位置',async()=>{
+ for(const page of ['plan','bills','bill','trips','walk','welcome']){
+  const app=client({page})
+  await tick()
+  app.state.window.scrollY=300
+  app.state.account='临时账号'
+  app.release(next)
+  await app.resume()
+  assert.deepEqual(app.urls,['https://example.org/?source=app&wbBuild='+next.build])
+  const saved=app.view()
+  assert.equal(saved.page,page)
+  assert.equal(saved.y,300)
+  assert.equal(saved.target,next.build)
+  if(page==='plan')assert.equal(saved.day,'2026-12-24')
+  if(page==='bill'||page==='walk')assert.equal(saved.id,'selected')
+  assert.deepEqual(saved.bills,app.state.filters.bills)
+  assert.doesNotMatch(JSON.stringify(app.requests),/测试名称|临时账号|selected/)
+ }
+})
+
+test('浏览月报和小卡时可自动更新，正在编辑和未保存时只提示',async()=>{
+ for(const preview of [false,true]){
+  const app=client({page:'bills'})
+  await tick()
+  app.state.account='测试'
+  app.state.sheet={open:true,scrollTop:48}
+  app.nodes['#monthlySelect']={id:'monthlySelect',value:'2026-10',matches:()=>true}
+  if(preview)app.nodes['#monthlyBack']={}
+  else app.state.document.activeElement=app.nodes['#monthlySelect']
+  app.release(next)
+  await app.resume()
+  assert.equal(app.urls.length,1)
+  assert.equal(app.view().report,'2026-10')
+  assert.equal(app.view().card,preview)
+  assert.equal(app.view().top,48)
+ }
  for(const changed of [
   {sheet:{open:true}},{sheet:{oncancel:()=>{}}},{saving:true},{dirty:true},{syncError:'失败'},
-  {storageOk:false},{sessionChanged:true},{feedbackDraft:{message:'没写完'}},{page:'bill'},{page:'plan'}
+  {storageOk:false},{sessionChanged:true},{feedbackDraft:{message:'没写完'}}
  ]){
-  const app=client()
+  const app=client({page:'plan'})
   await tick()
   Object.assign(app.state,changed)
   app.release(next)
@@ -118,19 +163,38 @@ test('编辑弹窗、输入焦点、反馈草稿、未保存和已滚动页面�
   assert.equal(app.urls.length,0)
   assert.equal(app.nodes['#updateBanner'].hidden,false)
  }
- for(const editing of [true,false]){
-  const app=client()
+})
+
+test('表单关闭或保存确认后再次检查更新，若用户又开始编辑则继续等待',async()=>{
+ for(const reason of ['focus','dialog','saving']){
+  const app=client({page:'bills'})
   await tick()
-  if(editing)app.state.document.activeElement={matches:()=>true}
-  else app.state.window.scrollY=300
+  if(reason==='focus')app.state.document.activeElement={matches:()=>true}
+  if(reason==='dialog')app.state.sheet.open=true
+  if(reason==='saving')app.state.saving=true
   app.release(next)
   await app.resume()
   assert.equal(app.urls.length,0)
+  app.state.sheet.open=false
+  app.state.document.activeElement=null
+  app.state.saving=false
+  if(reason==='focus'){app.events.focusout();await tick()}
+  if(reason==='dialog')app.events.close()
+  if(reason==='saving')app.app.retry()
+  app.state.sheet.open=true
+  await app.idle()
+  assert.equal(app.urls.length,0)
+  app.state.sheet.open=false
+  app.events.close()
+  await app.idle()
+  assert.equal(app.urls.length,1)
+  assert.equal(app.view().page,'bills')
  }
 })
 
 test('等候网络时开始操作、切入后台或出现新弹窗都取消自动跳转',async()=>{
- for(const change of [app=>app.events.pointerdown(),app=>{app.state.sheet.open=true},app=>{app.state.document.hidden=true}]){
+ for(const change of [app=>app.events.pointerdown(),app=>app.events.touchmove(),app=>app.events.wheel(),
+  app=>{app.state.sheet.open=true},app=>{app.state.document.hidden=true},app=>{app.state.saving=true}]){
   const {promise,resolve}=Promise.withResolvers()
   const app=client({live:promise})
   change(app)
@@ -140,7 +204,7 @@ test('等候网络时开始操作、切入后台或出现新弹窗都取消自�
  }
 })
 
-test('离线、旧站缺少版本文件及异常内容不影响使用，重连提示并允许手动更新',async()=>{
+test('离线、旧站缺少版本文件及异常内容不影响使用，重连后空闲时自动更新',async()=>{
  for(const live of [new Error('offline'),null,'登录页面',{build:'bad',version:'3.4.4'},{build:next.build,version:'<html>'}]){
   const app=client({live})
   await tick()
@@ -149,11 +213,31 @@ test('离线、旧站缺少版本文件及异常内容不影响使用，重连�
   app.release(next)
   app.events.online()
   await tick()
-  assert.equal(app.urls.length,0)
-  assert.match(app.nodes['#updateNote'].textContent,/3\.4\.4/)
-  await app.nodes['#updateNow'].onclick()
   assert.equal(app.urls.length,1)
  }
+})
+
+test('同标签存储禁用时保留页面并提示，仍允许用户手动更新',async()=>{
+ const app=client({page:'plan'})
+ await tick()
+ app.state.window.sessionStorage.setItem=()=>{throw Error('quota')}
+ app.release(next)
+ await app.resume()
+ assert.equal(app.urls.length,0)
+ assert.match(app.nodes['#updateNote'].textContent,/无法保留浏览位置/)
+ await app.nodes['#updateNow'].onclick()
+ assert.equal(app.urls.length,1)
+})
+
+test('从我的菜单切回时可更新并记住菜单所在页',async()=>{
+ const app=client({page:'plan'})
+ await tick()
+ app.menu()
+ app.release(next)
+ await app.resume()
+ assert.equal(app.urls.length,1)
+ assert.equal(app.view().menu,true)
+ assert.equal(app.view().page,'plan')
 })
 
 test('数据管理能手动检查和更新，二次检查保护同步中的账目及关闭弹窗后的反馈草稿',async()=>{
