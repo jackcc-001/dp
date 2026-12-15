@@ -1,5 +1,11 @@
 .slot-form>.fields{gap:12px}
 .slot-picker .meta{display:block}
+.slot-prefs{display:grid;justify-content:stretch;gap:4px;width:100%;margin-top:8px;padding:10px 12px;text-align:left;background:#f1f7f2;border-radius:12px}
+.slot-hours,.slot-hint{display:flex;align-items:center;gap:6px;font-size:.83rem}
+.slot-hours{flex-wrap:wrap;gap:2px 10px;font-variant-numeric:tabular-nums}
+.slot-hours strong{font-size:.97rem}
+.slot-hours span{color:#536b60;font-weight:400}
+.slot-hint{color:var(--green)}
 .slot-periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:4px;margin:12px 0 2px;background:#f0f4ef;border-radius:14px}
 .slot-periods button{border-radius:11px;color:#50685c;min-height:40px;padding:0 4px}
 .slot-periods [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #1d3d3618;color:var(--green);font-weight:650}

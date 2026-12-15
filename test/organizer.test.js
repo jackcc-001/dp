@@ -44,6 +44,30 @@ test('拒绝不兼容的金额精度、错误工作时段和无效定金设置',
  }
 })
 
+test('从档期回复进入常用设置优先显示时间，调整后保留原报价和定金，普通入口仍先显示收费',()=>{
+ const db=Book.blank({...Book.japan,currency:'CNY'})
+ Object.assign(db.defaults,{hourlyRate:120,deposit:200,plan:'applied'})
+ let html,submit,closed,returned
+ const editor=runInNewContext(organizer+'\n;defaultsEditor',{
+  Book,db,form:(name,body,label,save)=>{html=body;submit=save},
+  sheet:{querySelector:()=>({}),addEventListener:(event,handler)=>{closed=handler}},
+  regionFields:()=>'',pricingFields:()=>'',amountField:()=>'',depositPlan:()=>'',timing:()=>'',field:()=>'',
+  wireRegion(){},wirePricing(){},changed(){},min:Number,
+  priceFrom:data=>Book.pricing('hourly',data.currency,Number(data.hourlyRate)),regionFrom:()=>db.region
+ })
+ editor()
+ assert.ok(html.indexOf('收费和定金')<html.indexOf('通常可接单的时间'))
+ editor(saved=>{returned=saved})
+ assert.ok(html.indexOf('通常可接单的时间')<html.indexOf('收费和定金'))
+ const old={...db.defaults}
+ submit({...db.region,start:'540',end:'1140',minMinutes:'90',buffer:'15',hourlyRate:'120',deposit:'200',depositPlan:'applied'})
+ closed()
+ assert.equal(returned,true)
+ assert.deepEqual(db.defaults,{...old,start:540,end:1140,minMinutes:90,buffer:15})
+ const slots=require('../public/availability').suggest(db,[],'2027-01-14',Date.parse('2027-01-10'))
+ assert.deepEqual(slots,[{date:'2027-01-14',start:540,end:1140}])
+})
+
 test('复用路线按白名单提取地点，清空上一单的碰面点、备选、偏好、费用和进度',()=>{
  const db=Book.blank()
  const previous={...Book.pricing('hourly','CNY',120,240),region:{...Book.japan,currency:'CNY'},kind:'陪同',

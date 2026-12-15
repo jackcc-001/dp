@@ -119,7 +119,7 @@ function signInForHistory(kind='trips',finished=false){
  ${btn('close','稍后再说','text wide')}</section>`)
 }
 function guestGuard(kind){
- return btn('locked:'+kind,kind==='bills'?'历史账单':'历史行程','text archive-lock','lock')
+ return btn('locked:'+kind,'<span>'+(kind==='bills'?'历史账单':'历史行程')+'</span>','text archive-lock','lock')
 }
 function offerImport(){
  return account&&localStorageAvailable()?`<div class="welcome-import">${btn('move','从本机访客导入','text','book')}</div>`:''
@@ -149,7 +149,7 @@ function welcome(){
    ${welcomeAction('startTrip','route','我接到客人了','新建行程，先记时间和碰面地点')}
    ${welcomeAction('posterStart','cal','我想发可约卡','选几个空档，生成图片和配文')}
    ${welcomeAction('replyStart','chat','有人问我档期','选好时间和报价，复制回复给客人')}
-   <div class="home-links">${btn('favorites','收藏地点','text','heart')}${account?btn('list','历史行程','text','book'):guestGuard('trips')}</div>
+   <div class="home-links">${btn('favorites','<span>收藏地点</span>','text','heart')}${account?btn('list','<span>历史行程</span>','text','book'):guestGuard('trips')}</div>
   </div>
  </section>
  ${showImport?`<div class="welcome-import">${btn('move','导入这台设备上的访客记录','text','book')}</div>`:''}`
@@ -246,7 +246,7 @@ function archive(kind){
  const months=[...new Set(all.map(row=>row.date.slice(0,7)))]
  if(!months.includes(state.month))state.month=''
  get('#main').innerHTML=`${heading}${bills?'':depositReminder()}
- <section class="archive card"><div class="archive-filters" aria-label="筛选${title}">${modes.map(([id,name])=>btn('filter:'+id,name,'filter',!account&&id==='past'?'lock':'',`aria-pressed="${state.mode===id}"`)).join('')}</div>
+ <section class="archive card"><div class="archive-filters" aria-label="筛选${title}">${modes.map(([id,name])=>btn('filter:'+id,'<span>'+name+'</span>','filter',!account&&id==='past'?'lock':'',`aria-pressed="${state.mode===id}"`)).join('')}</div>
  <div class="archive-find"><input type="search" id="query" aria-label="搜索行程" placeholder="搜名称、地点或城市" maxlength="80" value="${escapeText(state.query)}">
  <select id="month" aria-label="按月筛选"><option value="">全部月份</option>${months.map(month=>`<option value="${month}" ${month===state.month?'selected':''}>${month}</option>`).join('')}</select></div>
  <div id="matches" aria-live="polite"></div></section>`
@@ -559,7 +559,7 @@ function plan(){
  return `<div class="greet"><div><h1>我的档期</h1><p class="sub">${btn("region",escapeText(db.region.city)+" · "+db.region.currency,"text citybtn","pin")}${db.region.zone==='Asia/Tokyo'?'日本时间':'按行程当地时间显示'}</p></div><div class="inline">${btn('newBlock','留给自己','plain','book')}${btn('newTrip','新建行程','primary','plus')}</div></div>
  ${account&&!db.trips.length&&!db.blocks.length&&localStorageAvailable()?`<section class="tip row"><span>这台设备上有访客记录，可以先核对再导入。</span>${btn('move','查看记录','text')}</section>`:''}
  <section class="card"><div class="heading"><div class="inline">${btn('prev','上周','text')}<h2>${Number(day.slice(0,4))} 年 ${Number(day.slice(5,7))} 月</h2>${btn('nextWeek','下周','text')}</div><input aria-label="跳转日期" type="date" id="jump" value="${day}"></div><div class="week">${dayButtons}</div></section>
- <div class="layout"><div class="stack"><section class="card"><div class="row"><h2>${dayLabel(day)}</h2>${btn('today','回到今天','text')}</div> ${lines||(guestPast?`<div class="tip">回看以前的安排，需要先登录。${guestGuard('trips')}</div>`:'<p class="tip">这天空着。可以接单，也可以好好休息。</p>')}
+ <div class="layout"><div class="stack"><section class="card"><div class="row"><h2>${dayLabel(day)}</h2>${btn('today','回到今天','text')}</div> ${lines||(guestPast?`<div class="tip past-day"><span>登录后可回看以前的安排。</span>${guestGuard('trips')}</div>`:'<p class="tip">这天空着。可以接单，也可以好好休息。</p>')}
  <div class="pair plan-share">${btn('available','生成可约卡','secondary','cal')}${btn('replyStart','回复档期','secondary','chat')}</div></section></div>
  <div class="stack"><section class="card"><h2>${icon('leaf')}这周的节奏</h2><div class="strong">${weekly.length} 次陪同 · ${Math.floor(length/60)} 小时${length%60?length%60+' 分钟':''}</div><p class="sub calm">绿色圆点是行程，金色圆点是私人安排。生成可约卡时，只会显示你选的空闲时段。</p></section>
  <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p><div class="actionbar">${btn('defaults','收费与接单时间','text','tune')}${btn('favorites','收藏地点','text','pin')}</div></section></div></div>`
@@ -1035,8 +1035,11 @@ function availability(previous,mode='poster'){
  <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`
  form(reply?'回复客人档期':'挑选可约时段',`
  <div class="slot-picker">
-  <div class="row"><strong>${escapeText(region.city)} · ${local}</strong><button type="button" class="text" id="slotPrefs">${icon('tune',16)}常用设置</button></div>
-  <p class="meta">${time(defaults.start)} – ${time(defaults.end)} · 至少 ${durationLabel(defaults.minMinutes)}${defaults.buffer?' · 前后各留 '+defaults.buffer+' 分钟':''}</p>
+  <strong>${escapeText(region.city)} · ${local}</strong>
+  <button type="button" id="slotPrefs" class="slot-prefs">
+   <span class="slot-hours"><strong>${time(defaults.start)} – ${time(defaults.end)}</strong><span>至少 ${durationLabel(defaults.minMinutes)}</span>${defaults.buffer?'<span>前后各留 '+defaults.buffer+' 分钟</span>':''}</span>
+   <span class="slot-hint">${icon('tune',16)}点此在「常用设置」修改接单时间</span>
+  </button>
   <div class="slot-periods" role="group" aria-label="日期范围">${periods.map(([key,title])=>`<button type="button" data-period="${key}">${title}</button>`).join('')}</div>
   <div id="slotChoices"></div>
  </div>${reply?offer:service}`,reply?'预览回复':'生成可约卡',data=>{
@@ -1098,7 +1101,7 @@ function availability(previous,mode='poster'){
     const checked=picked.some(p=>p.date===s.date&&p.start===s.start&&p.end===s.end)
     return `<label><input type="checkbox" value="${i}" ${checked?'checked':''}><span>${dayLabel(s.date)}<strong>${time(s.start)} – ${time(s.end)}</strong></span></label>`
    }).join('')}</div>
-   <p class="meta">只分享勾选的时段。选好后点「自选日期」可调整。</p>`
+   <p class="meta">只分享勾选的时段。只改这一次的时间，可点「自选日期」。</p>`
   const all=get('#slotAll'),boxes=choices.querySelectorAll('input')
   function refresh(){
    const count=selected().length

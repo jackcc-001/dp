@@ -344,10 +344,10 @@ nav[hidden]{display:none}
 @media(max-width:365px){.archive{padding-inline:9px}.filter{font-size:.84rem}.archive-find select{padding-right:26px}.record .arrow{display:none}}
 
 
-.home-links{display:flex;justify-content:space-around;align-items:center;margin-top:12px}
-.home-links .text{flex:1;min-height:46px;font-size:.92rem}
-.home-links .text svg,.archive-lock svg{width:16px}
-.home-links .text+.text{position:relative}
+.home-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:12px}
+.home-links .text,.archive-filters .filter,.archive-lock{-webkit-appearance:none;appearance:none;display:flex;align-items:center;justify-content:center;margin:0;line-height:1.4}
+.home-links .text{min-height:46px;font-size:.92rem}
+.home-links .text svg,.archive-lock svg{display:block;width:16px;height:16px}
 .welcome-body{padding-bottom:14px}
 .welcome-art.tokyo-day .icon-text{background:#fff9eacc;border-radius:16px;padding:4px 9px;font-size:.84rem}
 .history-note{text-align:center;padding:6px 0 0}
@@ -355,8 +355,10 @@ nav[hidden]{display:none}
 .history-note h3{font-size:1.18rem;margin:0 0 10px}
 .history-note p{color:#526c60;margin:7px auto;max-width:22em;line-height:1.7;text-wrap:balance}
 .history-note .pair{margin:22px 0 6px}
-.no-records .archive-lock,.tip .archive-lock{margin-top:10px}
-.filter svg{height:14px;width:14px}
+.no-records .archive-lock{margin:10px auto 0}
+.past-day{display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap}
+.past-day .archive-lock{flex:none}
+.filter svg{display:block;height:14px;width:14px}
 .filter{gap:4px}
 .poster-shelf .preview-img{width:auto;max-width:100%;max-height:42dvh;margin:0 auto 15px;box-shadow:0 2px 9px #513a1414}
 .public-info{border-top:1px solid var(--edge);padding-top:6px}
@@ -371,7 +373,7 @@ img.preview-img{-webkit-touch-callout:default;user-select:auto}
 #captionBox{padding-top:10px}
 #captionBox .err{color:var(--green)}
 #captionBox .pair{margin-top:8px}
-@media(max-width:375px){.filter{gap:1px}.filter svg{width:12px}.caption-pick button{font-size:.85rem}.home-links .text{font-size:.84rem}}
+@media(max-width:375px){.filter{gap:1px}.filter svg{width:12px;height:12px}.caption-pick button{font-size:.85rem}.home-links .text{font-size:.84rem}}
 
 
 /* 反馈与手帖 */

@@ -23,15 +23,19 @@ function defaultsEditor(callback,cityFirst=false){
  const current=db,settings=db.defaults
  let saved=false
  const minutes=(title,key,max)=>field(title,key,settings[key],'number',`required step="1" min="${key==='minMinutes'?1:0}" max="${max}" inputmode="numeric"`)
- form('常用设置',`<p class="sub">只用于新安排、可约卡和档期回复，不改动原有行程。</p>
- <details class="optional" ${cityFirst?'open':''}><summary id="regionTitle">常用城市</summary><div class="fields">${regionFields(db.region)}</div></details>
- <section class="fields"><h3>收费和定金</h3>${pricingFields(null)}${currencyNote()}
+ const city=`<details class="optional" ${cityFirst?'open':''}><summary id="regionTitle">常用城市</summary><div class="fields">${regionFields(db.region)}</div></details>`
+ const fees=`${pricingFields(null)}${currencyNote()}
  ${amountField('常用定金','deposit',settings.deposit??'',settings.currency).replace('required ','placeholder="可不填" ')}
- ${depositPlan(settings.plan)}<p class="meta">常用定金只作提示，每次收到后再手动填入。</p></section>
- <section class="fields working-hours"><h3>通常可接单的时间</h3>
+ ${depositPlan(settings.plan)}<p class="meta">常用定金只作提示，每次收到后再手动填入。</p>`
+ const hoursSection=`<section class="fields working-hours"><h3>通常可接单的时间</h3>
  ${timing(settings.start,settings.end)}
  <div class="two">${minutes('最短时长（分钟）','minMinutes',1439)}${minutes('前后预留（分钟）','buffer',360)}</div>
- <p class="meta">推荐空档时会给已有安排留出路程。可以在制卡或回复前再挑选。</p></section>`,'保存设置',data=>{
+ <p class="meta">推荐空档时会给已有安排留出路程。可以在制卡或回复前再挑选。</p></section>`
+ // 从档期选择器进入时先显示时间，其他入口沿用原顺序。
+ const sections=callback
+  ? `${hoursSection}${city}<details class="optional"><summary>收费和定金</summary><div class="fields">${fees}</div></details>`
+  : `${city}<section class="fields"><h3>收费和定金</h3>${fees}</section>${hoursSection}`
+ form('常用设置',`<p class="sub">只用于新安排、可约卡和档期回复，不改动原有行程。</p>${sections}`,'保存设置',data=>{
   if(!data.city)return '请填写常用城市。'
   const hours={start:min(data.start),end:min(data.end),minMinutes:Number(data.minMinutes),buffer:Number(data.buffer)}
   try{db.defaults=workSettings(data,priceFrom(data),hours,Number(data.deposit)||null)}
