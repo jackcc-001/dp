@@ -1,0 +1,245 @@
+
+'use strict'
+const hosted=document.documentElement.dataset.server==='1'
+const channel=hosted&&typeof BroadcastChannel==='function'?new BroadcastChannel('walkbook-account'):null
+let sessionChanged=false
+if(channel)channel.onmessage=()=>{
+ sessionChanged=true
+ if(!saving&&!dirty)location.reload()
+}
+let account='',revision=0,syncError='',dirty=false,saving=false
+let storageOk=true,guestError=false,db
+const storageKey='tokyo-techo-1'
+const statisticsNotice='登录后会统计活跃日期（日本时间）和用过的功能，帮助改进手帖。统计不含行程和账单内容。'
+const pendingFeatures=new Set()
+let recordedFeatures=new Set()
+
+// 只报功能名。即使统计服务不可用，也不影响读写手帖。
+async function recordUse(feature){
+ if(!hosted||!account||sessionChanged||!feature)return
+ const recorded=recordedFeatures
+ const key=today(Book.japan)+'/'+feature
+ if(recorded.has(key))return
+ recorded.add(key)
+ try{await api('activity',{feature})}
+ catch{recorded.delete(key)}
+}
+function recordOpen(){
+ if(!document.hidden)recordUse('open')
+}
+document.addEventListener('visibilitychange',recordOpen)
+
+function guestBook(){
+ try{
+  const saved=localStorage.getItem(storageKey)
+  const data=saved?Book.read(JSON.parse(saved)):initial()
+  storageOk=true
+  return data
+ }catch{storageOk=false;guestError=true;return initial()}
+}
+async function api(path,values){
+ if(path==='feedback'&&sessionChanged)throw Error('账号已切换，请先导出未同步的手帖备份并刷新。')
+ const response=await fetch('/api/'+path,{method:values?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:values?{'Content-Type':'application/json'}:{},body:values?JSON.stringify(values):undefined,signal:AbortSignal.timeout(15000)}).catch(()=>{throw Error('暂时连不上服务器，请检查网络后重试。')})
+ const result=await response.json().catch(()=>{throw Error('服务器暂时无法响应，请稍后再试。')})
+ if(!response.ok)throw Error(result.error||'服务器暂时不可用。')
+ return result
+}
+function useSession(session){
+ sessionChanged=false
+ pendingFeatures.clear()
+ recordedFeatures=new Set()
+ feedbackDraft={category:'idea',message:''}
+ account=session.account||''
+ revision=session.revision||0
+ db=account?Book.read(session.book):guestBook()
+ filters=archiveState()
+ day=today()
+ page=startPage()
+ syncError=''
+ dirty=false
+ sheet.close()
+ sheet.replaceChildren()
+ render()
+ window.scrollTo(0,0)
+ recordOpen()
+}
+async function boot(){
+ if(!hosted)return useSession({})
+ try{useSession(await api('session'))}
+ catch{
+  get('#main').innerHTML=`<section class="card"><h2>暂时没连上手帖</h2><p>请确认服务已经启动，再重新加载。</p>${btn('reload','重新加载','primary')}</section>`
+ }
+}
+function status(){
+ const label=account?(syncError?'尚未同步':dirty||saving?'正在保存…':'已保存到账号'):(storageOk?'访客 · 仅保存在此浏览器':'本机保存不可用，请导出备份')
+ const warning=syncError||(!account&&!storageOk?'本机数据读取或保存失败，请先导出当前记录。':'')
+ get('#syncStatus').innerHTML=warning?`<div class="tip amber row"><div>${escapeText(warning)}</div><div class="inline">${account?btn('retry','重试','text'):''}${btn('backup','导出','text')}${btn('reload','重新加载','text')}</div></div>`:''
+ get('#foot').innerHTML=`<span>${label}</span><div class="foot-actions">${btn('account','数据管理','text','tune')}${hosted?btn('feedback','意见反馈','text','chat'):''}</div>`
+}
+function save(...features){
+ if(!account){
+  if(!guestError){
+   try{localStorage.setItem(storageKey,JSON.stringify(db));storageOk=true}catch{storageOk=false}
+  }
+  return
+ }
+ for(const feature of features)if(feature)pendingFeatures.add(feature)
+ dirty=true
+ flush()
+}
+async function flush(){
+ if(!account||saving||!dirty)return
+ saving=true
+ syncError=''
+ status()
+ try{
+  while(dirty){
+   dirty=false
+   const features=[...pendingFeatures]
+   const response=await api('book',{account,revision,book:db})
+   revision=response.revision
+   for(const feature of features){
+    pendingFeatures.delete(feature)
+    recordUse(feature)
+   }
+  }
+ }catch(err){
+  dirty=true
+  syncError=err.message
+ }finally{
+  saving=false
+  status()
+ }
+}
+window.addEventListener('beforeunload',event=>{
+ if(saving||dirty){event.preventDefault();event.returnValue=''}
+})
+window.addEventListener('online',()=>flush())
+window.addEventListener('pageshow',event=>{if(event.persisted&&hosted&&!saving&&!dirty)location.reload()})
+function loginForm(register=false,destination=''){
+ const label=register?'创建账号':'登录'
+ modal(label,`<form><div class="fields"><div class="tip">${register?'创建后会得到一本空白手帖。访客记录由你选择是否导入。':'登录后可在不同设备上查看自己的行程和账单。'}</div>
+ ${field('用户名','username','','text','required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" placeholder="3–32 个字，可用中文"')}
+ ${field('密码','password','','password',`required minlength="12" maxlength="128" autocomplete="${register?'new':'current'}-password" placeholder="至少 12 位"`)}
+ ${register?field('再输一次密码','repeat','','password','required autocomplete="new-password"')+'<p class="meta">请妥善保存密码，暂未开通找回功能。</p>':''}
+ <p class="meta">${statisticsNotice}</p>
+ </div><div class="err" role="alert"></div><div class="pair">${btn(destination?(register?'historyLogin:':'historyRegister:')+destination:(register?'login':'register'),register?'已有账号':'注册账号','plain')}<button type="submit" class="primary">${label}</button></div></form>`)
+ const formNode=sheet.querySelector('form')
+ formNode.onsubmit=async event=>{
+  event.preventDefault()
+  const data=Object.fromEntries(new FormData(formNode))
+  const feedback=formNode.querySelector('.err')
+  if(register&&data.password!==data.repeat){feedback.textContent='两次密码不一致。';return}
+  feedback.textContent=''
+  const buttons=sheet.querySelectorAll('button')
+  buttons.forEach(b=>b.disabled=true)
+  sheet.oncancel=e=>e.preventDefault()
+  try{
+   const session=await api(register?'register':'login',{username:data.username.trim(),password:data.password})
+   useSession(session)
+   if(destination){
+    page=destination
+    filters[page].mode='past'
+    render()
+    if(localStorageAvailable())modal('要一起带上访客记录吗？',`<p class="sub">这台设备里有一份访客手帖。可以先核对数量，再决定是否导入到当前账号。原来的访客记录仍会保留。</p><div class="pair">${btn('close','暂不导入','plain')}${btn('move','核对访客记录','primary')}</div><div class="err" role="alert"></div>`)
+   }
+   channel?.postMessage('changed')
+   tell(register?'账号已创建':'已登录')
+  }catch(err){feedback.textContent=err.message}
+  finally{sheet.oncancel=null;buttons.forEach(b=>b.disabled=false)}
+ }
+}
+function accountMenu(){
+ const local=account&&localStorageAvailable()
+ modal(account?'我的账号':'我的手帖',`<div class="stack">
+ <div class="tip"><strong>${account?escapeText(account):'访客模式'}</strong><p>${account?(syncError|| (saving?'正在保存':'数据已保存在服务器，其他设备登录后刷新可见。')):'记录只存在当前浏览器，清除网站数据前请先备份。'}</p></div>
+ ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
+ <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">${db.region.zone}</p></div>${btn('region','常用城市','secondary','pin')}</div>
+ <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
+ ${local?btn('move','从本机访客导入','secondary'):'' }
+ ${account&&db.trips.some(item=>item.id==='sample')?btn('open:sample','查看旧版示例记录','text','book'):''}
+ ${hosted?btn('feedback','意见反馈','secondary','chat'):''}
+ ${account?'<p class="meta">'+statisticsNotice+'</p>'+btn('logout','退出登录','text'):''}<div role="alert" class="err"></div></div>`)
+}
+function localStorageAvailable(){
+ try{return !!localStorage.getItem(storageKey)}catch{return false}
+}
+function downloadBackup(){
+ const href=URL.createObjectURL(new Blob([JSON.stringify(db,null,2)],{type:'application/json'}))
+ const a=document.createElement('a')
+ a.download='带路手帖-'+today()+'.json'
+ a.href=href
+ a.click()
+ setTimeout(()=>URL.revokeObjectURL(href),10000)
+}
+function dataError(message){
+ const alert=sheet.querySelector('.err')
+ if(alert){alert.textContent=message;alert.scrollIntoView({block:'nearest'})}
+ else tell(message)
+}
+function importBook(raw,includeDemo){
+ try{
+  const incoming=Book.read(JSON.parse(raw))
+  if(!account&&[...incoming.trips,...incoming.blocks].some(t=>Book.isPast(t))){signInForHistory();return}
+  const hasSample=incoming.trips.some(t=>t.id==='sample')||incoming.blocks.some(b=>demoId(b.id))
+  if(hasSample&&includeDemo===undefined){
+   const hint=incoming.trips.find(t=>t.id==='sample')?.title
+   form('要带上示例吗？',`<p class="tip">备份里有示例记录${hint?'「'+escapeText(hint)+'」':''}。如果你改过示例并想保留它，请勾选。接下来还可以核对数量。</p>
+   <label class="check"><input name="include" type="checkbox">一起导入示例行程和示例私人安排</label>`,'下一步',data=>{importBook(raw,!!data.include)})
+   return
+  }
+  if(hasSample&&!includeDemo){
+   incoming.trips=incoming.trips.filter(t=>!demoId(t.id))
+   incoming.blocks=incoming.blocks.filter(b=>!demoId(b.id))
+   if(!incoming.trips.some(t=>t.id===incoming.id))incoming.id=incoming.trips[0]?.id||''
+   if(incoming.profile.name==='小葵'&&['喜欢散步和拍照，愿意陪你慢慢逛，找些有意思的小店。','在东京读书，喜欢逛文具店、散步和拍照。可以陪你逛街，帮忙用日语沟通。'].includes(incoming.profile.about))incoming.profile={name:'',about:''}
+   if(!incoming.trips.length&&!incoming.blocks.length&&!incoming.profile.name){sheet.querySelector('.err').textContent='排除示例后没有其余记录。';return}
+  }
+  const pristine=!db.trips.length&&!db.blocks.length&&!db.profile.name&&!db.profile.about
+  const used=new Set([...db.trips,...db.blocks].map(entry=>entry.id))
+  const trips=incoming.trips.filter(t=>!used.has(t.id)),blocks=incoming.blocks.filter(b=>!used.has(b.id))
+  const skipped=incoming.trips.length+incoming.blocks.length-trips.length-blocks.length
+  if(!pristine&&!trips.length&&!blocks.length)throw Error('没有新的行程或私人安排可导入，已有记录会保留。')
+  const destination=page==='trips'||page==='bills'?page:''
+  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排。${pristine?'常用城市和个人介绍会一并导入。':'保留原有资料，跳过 '+skipped+' 条相同编号的记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+   if(pristine)db=incoming
+   else{db.trips.push(...trips);db.blocks.push(...blocks);if(trips.length)db.id=trips[0].id}
+   page=destination||startPage();day=trip()?.date||today();changed('已导入，请核对档期与费用',true)
+  })
+ }catch(err){dataError(err.message.startsWith('没有新的')?err.message:'无法读取文件，请选择有效的手帖 JSON 备份。')}
+}
+function importPrompt(){
+ modal('导入备份',`<div class="stack"><p>选择手帖导出的 JSON 文件，或粘贴旧版浏览器里的手帖数据。确认后才会保存。</p><input type="file" id="file" accept=".json,application/json">${box('或粘贴手帖数据','legacy','',4194304)}${btn('readImport','检查内容','primary')}<p class="err" role="alert"></p></div>`)
+}
+async function accountAction(key){
+ if(key==='reload'){location.reload();return}
+ if(key==='account'){accountMenu();return}
+ if(key==='backup'){
+  if(!account&&[...db.trips,...db.blocks].some(t=>Book.isPast(t))){signInForHistory();return}
+  downloadBackup();return
+ }
+ if(key==='retry'){flush();return}
+ if(key==='import'){importPrompt();return}
+ if(key==='move'&&account){importBook(localStorage.getItem(storageKey));return}
+ if(key==='readImport'){
+  const file=get('#file').files[0]
+  if(file?.size>4194304){dataError('备份文件超过 4 MB。');return}
+  const raw=file?await file.text():get('[name="legacy"]').value
+  importBook(raw);return
+ }
+ if(key==='region'){regionEditor();return}
+ if(!hosted)return
+ if(key==='feedback'||key==='myFeedback'){
+  if(sessionChanged){tell('账号已切换，请先导出手帖备份再刷新。');return}
+  if(key==='feedback')feedbackForm()
+  else await myFeedback()
+  return
+ }
+ if(key==='login'||key==='register'){loginForm(key==='register');return}
+ if(key==='logout'){
+  if(saving||dirty){dataError('还有未保存的修改，请先同步或导出备份。');return}
+  try{await api('logout',{});useSession({});channel?.postMessage('changed');tell('已退出，当前显示访客手帖')}
+  catch(e){sheet.querySelector('.err').textContent=e.message}
+ }
+}
+

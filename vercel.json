@@ -1,0 +1,53 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "installCommand": "npm ci --ignore-scripts --no-audit --no-fund",
+  "regions": [
+    "sin1"
+  ],
+  "functions": {
+    "api/handle.js": {
+      "includeFiles": "dashboard/**",
+      "maxDuration": 30
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/:entry([a-f0-9]{32}){/}?",
+      "destination": "/api/handle?entry=:entry&action=index.html"
+    },
+    {
+      "source": "/:entry([a-f0-9]{32})/:action",
+      "destination": "/api/handle?entry=:entry&action=:action"
+    },
+    {
+      "source": "/api/:action",
+      "destination": "/api/handle?action=:action"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    }
+  ]
+}

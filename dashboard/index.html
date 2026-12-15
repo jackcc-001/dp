@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6f8f5">
+<meta name="robots" content="noindex,nofollow">
+<title>带路手帖 · 运营后台</title>
+<link rel="icon" href="/leaf.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./panel.css?v=33">
+<script src="./panel.js?v=33" defer></script>
+</head>
+<body>
+<header>
+ <div class="wrap top">
+  <a class="logo" href="/" aria-label="回到带路手帖"><img src="/leaf.svg" width="36" height="36" alt="">带路手帖</a>
+  <span id="area">运营后台</span>
+  <nav id="tabs" aria-label="后台导航" hidden>
+   <button id="home" aria-current="page"><i data-icon="chart"></i>使用概览</button>
+   <button id="inbox"><i data-icon="mail"></i>意见反馈 <span id="pending" hidden></span></button>
+  </nav>
+  <div id="actions" class="row" hidden>
+   <button id="refresh" class="quiet"><i data-icon="refresh"></i>刷新</button>
+   <button id="logout" class="quiet"><i data-icon="exit"></i>退出</button>
+  </div>
+ </div>
+</header>
+<main class="wrap">
+ <p id="loading" role="status">正在打开运营后台…</p>
+ <noscript>请启用 JavaScript 后使用运营后台。</noscript>
+ <section class="card login" id="signIn" hidden>
+  <div class="hills" aria-hidden="true"></div>
+  <form id="login" method="post">
+   <h1>管理员登录</h1>
+   <p class="sub">查看大家的使用情况，读读地陪的来信。</p>
+   <label for="password">管理员密码</label>
+   <input id="password" type="password" required autocomplete="current-password" autocapitalize="off" placeholder="请输入后台独立密码">
+   <p class="error" id="loginError" role="alert"></p>
+   <button class="primary wide" type="submit">登录后台<i data-icon="right"></i></button>
+   <a href="/" class="back">返回地陪手帖</a>
+  </form>
+ </section>
+ <p class="error alert" id="error" role="alert"></p>
+ <section id="overview" hidden>
+  <div class="heading">
+   <h1>使用概览</h1>
+   <p class="sub" id="date"></p>
+  </div>
+  <dl class="card stats">
+   <div><dt><i data-icon="people"></i>累计注册</dt><dd id="total"></dd></div>
+   <div><dt><i data-icon="plus"></i>今日注册</dt><dd id="newToday"></dd></div>
+   <div><dt><i data-icon="sun"></i>今日活跃</dt><dd id="activeToday"></dd></div>
+   <div><dt><i data-icon="week"></i>近 7 天活跃</dt><dd id="activeWeek"></dd></div>
+  </dl>
+  <section class="card returns">
+   <div class="row between"><h2><i data-icon="loop"></i>注册后，还有多少人回来？</h2><span class="tag">近 30 天注册</span></div>
+   <div class="periods" id="retention"></div>
+   <p id="repeatWeek" class="weekly-use"></p>
+   <details>
+    <summary>回访和实际使用怎么算？</summary>
+    <p>注册当天是第 1 天，按日本时间的自然日计算。只纳入观察日已完整结束的账号，因此第 2 天和第 3 天的分母可能不同。</p>
+    <p>近 7 天的重复使用单独统计，含今天，覆盖所有登录账号。一天内用过多项功能也只算一天。</p>
+    <p>回访指当天打开过手帖。实际使用指当天至少操作过下方六项功能之一。两个比例都以该组可观察的注册人数为分母，每人只算一次。</p>
+   </details>
+  </section>
+  <div class="charts">
+   <section class="card">
+    <div class="row between"><h2><i data-icon="chart"></i>每日趋势</h2><span class="sub">近 14 天</span></div>
+    <div id="trend"></div>
+   </section>
+   <section class="card">
+    <div class="row between"><h2><i data-icon="spark"></i>功能使用人数</h2><span class="sub">近 7 天</span></div>
+    <div id="features"></div>
+    <p class="note">同一人多次使用同一个功能，只统计一次。</p>
+   </section>
+  </div>
+  <p class="note foot">仅统计登录账号，按日本时间计算。概览不展示客人资料、路线或账单明细。</p>
+ </section>
+ <section id="messages" hidden>
+  <div class="heading">
+   <h1>意见反馈</h1>
+   <p class="sub">时间按日本当地时间显示</p>
+  </div>
+  <div id="filters" role="group" aria-label="筛选反馈">
+   <button data-filter="all" aria-pressed="true">全部</button>
+   <button data-filter="new" aria-pressed="false">待处理</button>
+   <button data-filter="doing" aria-pressed="false">处理中</button>
+   <button data-filter="done" aria-pressed="false">已处理</button>
+  </div>
+  <div id="letters" aria-live="polite"></div>
+  <div class="row" id="paging" hidden>
+   <button class="outline" id="prev"><i data-icon="left"></i>上一页</button>
+   <span class="sub" id="page"></span>
+   <button class="outline" id="next">下一页<i data-icon="right"></i></button>
+  </div>
+ </section>
+</main>
+<dialog id="editor" aria-labelledby="title">
+ <form id="editForm" method="post">
+  <div class="row between"><h2 id="title">处理反馈</h2><button id="close" class="quiet" type="button" aria-label="关闭"><i data-icon="close"></i></button></div>
+  <p id="source" class="sub"></p>
+  <p id="original" dir="auto"></p>
+  <label for="status">处理状态</label>
+  <select id="status">
+   <option value="new">待处理</option>
+   <option value="doing">处理中</option>
+   <option value="done">已处理</option>
+  </select>
+  <div id="member">
+   <label for="reply">给地陪的回复 <span>选填</span></label>
+   <textarea id="reply" rows="4" maxlength="500" placeholder="谢谢你的建议，想让你知道……"></textarea>
+   <div class="row between note"><span>保存后，对方可在手帖里看到回复。</span><span id="length"></span></div>
+  </div>
+  <p class="note" id="guest" hidden>这封信来自访客，无法回复。你可以更新处理状态。</p>
+  <p id="editError" class="error" role="alert"></p>
+  <div class="row editButtons">
+   <button type="button" class="outline" id="cancel">取消</button>
+   <button class="primary" type="submit" id="save">保存</button>
+  </div>
+ </form>
+</dialog>
+<div role="status" id="notice"></div>
+</body>
+</html>

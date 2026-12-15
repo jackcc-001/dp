@@ -1,0 +1,22 @@
+{
+  "name": "walkbook-cloud",
+  "version": "3.3.0",
+  "private": true,
+  "description": "带路手帖 · 日本地陪工作手帖与内测运营后台",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "start": "node scripts/dev.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "build": "node scripts/build.js",
+    "db:init": "node scripts/init.js"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

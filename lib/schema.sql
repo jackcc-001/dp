@@ -1,0 +1,48 @@
+-- 【文件】lib/schema.sql 【位置】专用于带路手帖的空白 Neon 数据库
+-- 【动作】发布时由构建脚本在事务中初始化。不会清空已有数据。
+CREATE TABLE IF NOT EXISTS users (
+  id uuid PRIMARY KEY,
+  username text NOT NULL UNIQUE,
+  salt text NOT NULL,
+  hash text NOT NULL,
+  registered_on date NOT NULL,
+  book jsonb NOT NULL,
+  revision integer NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS walkbook_joined ON users(registered_on);
+CREATE TABLE IF NOT EXISTS sessions (
+  digest text PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS walkbook_expiry ON sessions(expires_at);
+CREATE TABLE IF NOT EXISTS admin_sessions (
+  digest text PRIMARY KEY,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day date NOT NULL,
+  feature text NOT NULL CHECK (feature IN ('open','trip','schedule','bill','poster','returncard','share')),
+  PRIMARY KEY (user_id, day, feature)
+);
+CREATE INDEX IF NOT EXISTS walkbook_activity_day ON activity(day, user_id);
+CREATE TABLE IF NOT EXISTS feedback (
+  id uuid PRIMARY KEY,
+  user_id uuid REFERENCES users(id) ON DELETE SET NULL,
+  category text NOT NULL CHECK (category IN ('idea','bug','praise','other')),
+  message text NOT NULL CHECK (char_length(message) BETWEEN 1 AND 800),
+  status text NOT NULL DEFAULT 'new' CHECK (status IN ('new','doing','done')),
+  reply text NOT NULL DEFAULT '' CHECK (char_length(reply) <= 500),
+  created_at timestamptz(3) NOT NULL DEFAULT current_timestamp,
+  updated_at timestamptz(3) NOT NULL DEFAULT current_timestamp
+);
+CREATE INDEX IF NOT EXISTS walkbook_feedback_member ON feedback(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS walkbook_feedback_status ON feedback(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS walkbook_feedback_time ON feedback(created_at DESC);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  bucket text PRIMARY KEY,
+  hits integer NOT NULL,
+  expires_at timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS walkbook_limit_expiry ON rate_limits(expires_at);

@@ -1,0 +1,230 @@
+
+'use strict'
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const {randomBytes} = require('node:crypto')
+const {start} = require('../scripts/dev')
+const {init} = require('../scripts/init')
+const {createHandler} = require('../lib/service')
+const {context} = require('../lib/auth')
+
+function randomPassword() {return randomBytes(18).toString('hex')}
+test('手机手帖与运营后台联调',async t=>{
+  const adminPassword = randomPassword()
+  const {origin,close,db,adminPath}=await start({port:0,adminPassword})
+  t.after(close)
+  const request=(route,...args)=>send('/api/'+route,...args)
+  const requestAdmin=(route,...args)=>send('/'+adminPath+'/'+route,...args)
+  async function send(path,values,cookie='',status=200,from=origin) {
+    const response=await fetch(origin+path,{
+      method:values?'POST':'GET',headers:{'Content-Type':'application/json',Origin:from,Cookie:cookie},
+      body:values?JSON.stringify(values):undefined
+    })
+    const body=await response.json()
+    assert.equal(response.status,status,path+' '+(body.error||''))
+    assert.match(response.headers.get('cache-control'),/no-store/)
+    return {...body,cookie:response.headers.get('set-cookie')?.split(';')[0]}
+  }
+  const alice={username:'手帖测试甲',password:randomPassword()}
+  const bob={username:'手帖测试乙',password:randomPassword()}
+  let member,other,admin,book
+  await t.test('页面与后台分开，数据源文件不在静态目录中',async()=>{
+    const home=await (await fetch(origin)).text()
+    assert.match(home,/data-server="1"/)
+    assert.ok(!home.includes(adminPath))
+    assert.equal((await fetch(origin+'/lib/schema.sql')).status,404)
+    assert.equal((await request('session')).account,null)
+    await request('feedback',null,'',401)
+    await requestAdmin('overview',null,'',401)
+    await request('activity',{feature:'open'},'',401)
+    await request('register',alice,'',403,'https://other.invalid')
+    await request('register',{...alice,password:'short'},'',400)
+  })
+  await t.test('旧入口和旧接口失效，随机入口与两项资源均可打开',async()=>{
+    assert.match(adminPath,/^[a-f0-9]{32}$/)
+    for(const path of ['/admin','/admin/','/admin/index.html','/admin/admin.css','/admin/admin.js',
+      '/dashboard/index.html','/dashboard/panel.js','/.env.local','/'+randomBytes(16).toString('hex')+'/']) {
+      const result=await fetch(origin+path,{redirect:'manual'})
+      assert.equal(result.status,404)
+      assert.equal(result.headers.get('location'),null)
+      assert.ok(!(await result.text()).includes(adminPath))
+    }
+    await request('admin-login',{password:adminPassword},'',404)
+    await request('admin-logout',{},'',404)
+    await request('admin-update',{},'',404)
+    await request('admin-feedback',null,'',404)
+    await request('overview',null,'',404)
+    await request('handle?action=admin-login',{password:adminPassword},'',404)
+    for (const suffix of ['','/','/index.html']) {
+      const result=await fetch(origin+'/'+adminPath+suffix)
+      assert.equal(result.status,200)
+      assert.match(result.headers.get('x-robots-tag'),/noindex/)
+      assert.match(result.headers.get('cache-control'),/no-store/)
+      assert.equal(result.headers.get('referrer-policy'),'no-referrer')
+      const html=await result.text()
+      assert.match(html,/管理员登录/)
+      for (const ext of ['css','js']) {
+        const asset='/'+adminPath+'/panel.'+ext
+        assert.ok(html.includes('="'+asset+'?'))
+        const resource=await fetch(origin+asset)
+        assert.equal(resource.status,200)
+        assert.ok(resource.headers.get('content-type').startsWith(ext==='css'?'text/css':'text/javascript'))
+        assert.ok((await resource.text()).length>0)
+      }
+    }
+  })
+  await t.test('登录、注册、凭据区分、账本归属、并发版本与重复部署',async()=>{
+    const first=await request('register',alice)
+    member=first.cookie
+    book=first.book
+    assert.equal(book.region.city,'东京')
+    assert.equal(book.trips.length,0)
+    await request('register',alice,'',409)
+    await request('login',{...alice,password:bob.password},'',401)
+    other=(await request('register',bob)).cookie
+    await requestAdmin('overview',null,member,401)
+    await requestAdmin('feedback',null,member,401)
+    await requestAdmin('update',{},member,401)
+    await requestAdmin('login',{password:alice.password},member,401)
+    book.profile.name='绝不进入运营统计的私人手帖'
+    const change={account:alice.username,revision:0,book}
+    await request('book',change,'',401)
+    await request('book',change,other,409)
+    await request('book',{...change,book:{invalid:true}},member,400)
+    assert.equal((await request('book',change,member)).revision,1)
+    await request('book',change,member,409)
+    await init(db)
+    assert.equal((await request('session',null,other)).book.profile.name,'')
+    assert.equal((await request('session',null,member)).book.profile.name,book.profile.name)
+  })
+  await t.test('运营端只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
+    admin=(await requestAdmin('login',{password:adminPassword})).cookie
+    assert.equal((await request('session',null,admin)).account,null)
+    await request('activity',{feature:'trip',note:'私密资料'},member,400)
+    await request('activity',{feature:'unknown'},member,400)
+    for (const feature of ['open','trip','trip','bill']) await request('activity',{feature},member)
+    const output=await requestAdmin('overview',null,admin)
+    assert.equal(output.total,2)
+    assert.equal(output.activeToday,2)
+    assert.equal(output.activeWeek,2)
+    assert.equal(output.features.find(row=>row.key==='trip').users,1)
+    assert.equal(output.trend.at(-1).used,1)
+    assert.equal(output.retention[0].eligible,0)
+    assert.doesNotMatch(JSON.stringify(output),/绝不进入|手帖测试|password|username|user_id|profile/)
+    assert.equal((await db.query("SELECT count(*)::int AS qty FROM activity WHERE feature='trip'"))[0].qty,1)
+  })
+  await t.test('访客和账号反馈、处理状态、回复、并发冲突及账号隔离',async()=>{
+    const feedback={category:'idea',message:'希望回程卡可以加一行备注。'}
+    await request('feedback',{...feedback,member:true},'',401)
+    await request('feedback',{...feedback,member:false},member,409)
+    assert.equal((await request('feedback',feedback,member)).member,true)
+    assert.equal((await request('feedback',{category:'other',message:'匿名试用反馈'})).member,false)
+    await request('feedback',{...feedback,category:'bad'},member,400)
+    await request('feedback',{...feedback,message:' '},member,400)
+    await request('feedback',{...feedback,message:'字'.repeat(801)},member,400)
+    assert.equal((await request('feedback',null,other)).items.length,0)
+    assert.equal((await requestAdmin('overview',null,admin)).pending,2)
+    const feed=await requestAdmin('feedback?status=new&page=1',null,admin)
+    assert.equal(feed.items.length,2)
+    assert.doesNotMatch(JSON.stringify(feed),/手帖测试|username|user_id|绝不进入/)
+    const memberMessage=feed.items.find(row=>row.member)
+    const guestMessage=feed.items.find(row=>!row.member)
+    const edit={id:memberMessage.id,status:'doing',reply:'收到，正在核对。',updatedAt:memberMessage.updatedAt}
+    await requestAdmin('update',edit,member,401)
+    await requestAdmin('update',edit,admin,403,'https://invalid.example')
+    await requestAdmin('update',{...edit,reply:'字'.repeat(501)},admin,400)
+    await requestAdmin('update',edit,admin)
+    await requestAdmin('update',edit,admin,409)
+    const own=(await request('feedback',null,member)).items
+    assert.equal(own.length,1)
+    assert.equal(own[0].reply,edit.reply)
+    assert.equal(own[0].status,'doing')
+    assert.equal((await request('feedback',null,other)).items.length,0)
+    await requestAdmin('update',{id:guestMessage.id,status:'done',reply:'忽略',updatedAt:guestMessage.updatedAt},admin)
+    assert.equal((await requestAdmin('feedback?status=done',null,admin)).items[0].reply,'')
+    assert.equal((await requestAdmin('overview',null,admin)).pending,0)
+    await requestAdmin('feedback?page=0',null,admin,400)
+    await requestAdmin('feedback?status=bad',null,admin,400)
+  })
+  await t.test('反馈分页不会串页，访客限流',async()=>{
+    for(let i=0;i<11;i++) await db.query("INSERT INTO feedback(id,category,message) VALUES (gen_random_uuid(),'bug',$1)",['临时反馈'+i])
+    const first=await requestAdmin('feedback?status=new',null,admin)
+    const second=await requestAdmin('feedback?status=new&page=2',null,admin)
+    assert.equal(first.items.length,10)
+    assert.equal(first.hasMore,true)
+    assert.equal(second.items.length,1)
+    assert.equal(second.hasMore,false)
+    assert.equal(new Set([...first.items,...second.items].map(row=>row.id)).size,11)
+    await db.query('DELETE FROM rate_limits')
+    for(let i=0;i<8;i++) await request('feedback',{category:'idea',message:'确认限流'})
+    await request('feedback',{category:'idea',message:'确认限流'},'',429)
+  })
+  await t.test('用户和后台会话独立，退出、再次登录与过期',async()=>{
+    await requestAdmin('logout',{},admin)
+    await requestAdmin('overview',null,admin,401)
+    assert.equal((await request('session',null,member)).account,alice.username)
+    await request('logout',{},member)
+    assert.equal((await request('session',null,member)).account,null)
+    await request('book',{account:alice.username,revision:1,book},member,401)
+    const relogin=await request('login',alice)
+    assert.equal(relogin.revision,1)
+    assert.equal(relogin.book.profile.name,book.profile.name)
+    await db.query("UPDATE sessions SET expires_at=now()-interval '1 hour'")
+    await request('feedback',null,relogin.cookie,401)
+    assert.equal((await request('session',null,relogin.cookie)).account,null)
+  })
+})
+
+test('云函数只在入口匹配时提供后台，支持原始路径和 Vercel 重写参数',async()=>{
+  const adminPath=randomBytes(16).toString('hex')
+  const query=()=>{throw Error('此流程不能访问数据库')}
+  async function invoke(url,params,configured=adminPath) {
+    const app=createHandler({query,adminPath:configured,adminPassword:randomPassword()})
+    const req={url,method:'GET',query:params,headers:{host:'walkbook.example'}}
+    const res={setHeader(){},end(body){res.body=body}}
+    await app(req,res)
+    return res
+  }
+  for (const url of ['/'+adminPath,'/api/handle?entry='+adminPath+'&action=index.html']) {
+    const page=await invoke(url)
+    assert.equal(page.statusCode,200)
+    assert.match(page.body,/管理员登录/)
+  }
+  const params={entry:adminPath,action:'index.html'}
+  const page=await invoke('/api/handle',params)
+  assert.equal(page.statusCode,200)
+  assert.ok(page.body.includes('/'+adminPath+'/panel.js'))
+  assert.equal((await invoke('/api/handle',{...params,action:'overview'})).statusCode,401)
+  assert.equal((await invoke('/api/handle',{...params,entry:randomBytes(16).toString('hex')})).statusCode,404)
+  assert.equal((await invoke('/api/handle',{action:'index.html'})).statusCode,404)
+  assert.equal((await invoke('/api/handle',params,null)).statusCode,404)
+  assert.equal((await invoke('/api/handle',{entry:'admin',action:'index.html'},'admin')).statusCode,404)
+  assert.equal((await invoke('/api/handle',{...params,action:'../lib/schema.sql'})).statusCode,404)
+})
+
+test('云函数解析 Vercel 重写路径和 JSON，缺少管理员密码则禁止登录',async()=>{
+  const adminPath=randomBytes(16).toString('hex')
+  const app=createHandler({adminPath,query:()=>{throw Error('此流程不能访问数据库')}})
+  const req={url:'/api/handle?action=session',method:'GET',headers:{host:'walkbook.example',origin:'https://walkbook.example','content-type':'application/json'}}
+  const headers={}
+  const res={setHeader:(key,value)=>{headers[key]=value},end:text=>{res.body=JSON.parse(text)}}
+  await app(req,res)
+  assert.equal(res.statusCode,200)
+  assert.equal(res.body.account,null)
+  req.method='POST'
+  req.url='/api/handle'
+  req.query={entry:adminPath,action:'login'}
+  req.body={password:'测试'}
+  await app(req,res)
+  assert.equal(res.statusCode,503)
+  req.headers.origin='http://walkbook.example'
+  await app(req,res)
+  assert.equal(res.statusCode,403)
+  const ctx=context(req,res,null,false,randomPassword())
+  ctx.setCookie('admin','a'.repeat(64))
+  assert.match(headers['Set-Cookie'],/^__Host-walkbook_admin=.*HttpOnly.*Path=\/.*SameSite=Lax.*Secure/)
+  ctx.setCookie('user','b'.repeat(64))
+  assert.match(headers['Set-Cookie'],/^__Host-walkbook_user=.*HttpOnly.*Secure/)
+  assert.equal(ctx.adminDigest('token')===context(req,res,null,false,randomPassword()).adminDigest('token'),false)
+})
+
