@@ -42,6 +42,8 @@ const Book = (() => {
  function favoriteKey({city,title}){
   return JSON.stringify([city.trim(),title.trim()].map(s=>s.normalize('NFKC').toLowerCase()))
  }
+ const categories=['美食','景点','购物','休息','交通','住宿','其他']
+ const placeTags=['雨天可去','适合亲子','少走路','适合拍照','有座位','有洗手间','可预约','夜间推荐']
 const clocks=new Map()
 function wall(region,stamp=Date.now()){
  if(!clocks.has(region.zone))clocks.set(region.zone,new Intl.DateTimeFormat('sv-SE',{timeZone:region.zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}))
@@ -123,7 +125,34 @@ function instant(date,minutes,region){
    const name=favoriteKey({city,title})
    check(city&&title&&!/[\r\n]/.test(city+title)&&!favoriteNames.has(name))
    ids.add(id);favoriteNames.add(name)
-   return {id,city,title,note}
+   const place={id,city,title,note}
+   if(item.details!==undefined){
+    const data=item.details,details={}
+    check(data&&typeof data==='object'&&!Array.isArray(data))
+    if(data.address!==undefined){
+     const address=string(data.address,150).trim()
+     check(!/[\r\n]/.test(address))
+     if(address)details.address=address
+    }
+    if(data.category!==undefined){
+     check(categories.includes(data.category))
+     details.category=data.category
+    }
+    if(data.tags!==undefined){
+     check(Array.isArray(data.tags)&&data.tags.length<=placeTags.length&&data.tags.every(tag=>placeTags.includes(tag)))
+     if(data.tags.length)details.tags=[...new Set(data.tags)]
+    }
+    if(data.pin!==undefined){
+     check(typeof data.pin==='boolean')
+     if(data.pin)details.pin=true
+    }
+    if(data.photoId!==undefined){
+     check(typeof data.photoId==='string'&&/^[a-f0-9]{32}$/.test(data.photoId))
+     details.photoId=data.photoId
+    }
+    if(Object.keys(details).length)place.details=details
+   }
+   return place
   })
   function base(entry){
    check(/^[a-zA-Z0-9_-]+$/.test(string(entry.id,80))&&!ids.has(entry.id))
@@ -273,7 +302,7 @@ function instant(date,minutes,region){
    moments:[`${shortDate} 我在${city}有空，${slot}。`,`可以约${kind}。${invite}`].join('\n')
   }
  }
- return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,workDefaults,checkDefaults,tripDraft,favoriteKey}
+ return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,workDefaults,checkDefaults,tripDraft,favoriteKey,categories,placeTags}
 })()
 if(typeof module!=='undefined')module.exports=Book
 

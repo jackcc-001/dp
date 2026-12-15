@@ -16,6 +16,17 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS walkbook_expiry ON sessions(expires_at);
+-- JPEG 独立保存，手帖里只放随机编号。最多 100 张在用，额外预留 5 个换图或重试的空间。
+CREATE TABLE IF NOT EXISTS favorite_photos (
+  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  photo_id text NOT NULL CHECK (photo_id ~ '^[0-9a-f]{32}$'),
+  slot smallint NOT NULL CHECK (slot BETWEEN 1 AND 105),
+  image bytea NOT NULL CHECK (octet_length(image) BETWEEN 1 AND 163840),
+  expires_at timestamptz DEFAULT now() + interval '24 hours',
+  PRIMARY KEY (user_id, photo_id),
+  UNIQUE (user_id, slot)
+);
+CREATE INDEX IF NOT EXISTS walkbook_photo_expiry ON favorite_photos(expires_at) WHERE expires_at IS NOT NULL;
 CREATE TABLE IF NOT EXISTS admin_sessions (
   digest text PRIMARY KEY,
   expires_at timestamptz NOT NULL

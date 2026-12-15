@@ -1,0 +1,70 @@
+.route-actions{display:flex;align-items:center;gap:14px}
+.route-actions .text{gap:4px;font-size:.89rem}
+.route-actions svg{width:17px;height:17px}
+@media(max-width:365px){
+ .route-actions{gap:10px}
+ .route-actions .text{font-size:.83rem}
+ .route-actions button:first-child svg{display:none}
+}
+.place-tools{display:flex;align-items:center;gap:clamp(10px,4vw,22px);flex-wrap:wrap}
+.place-tools .text{font-size:.84rem;gap:5px;min-height:38px;font-weight:500}
+.place-tools .text svg{height:16px;width:16px}
+.place-tools .kept{color:var(--gold)}
+.place-tools .kept svg{fill:var(--soft)}
+.meet .place-tools{margin-top:5px}
+.meet .place-tools+.pair{margin-top:4px;padding-top:0}
+.where .place-tools{margin-top:1px}
+.where .place-tools .text{color:#487060}
+.where .place-tools .kept{color:var(--gold)}
+.place-filters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.place-filters select,.favorite-picker{color:var(--green);font-size:.85rem;min-height:40px;padding:7px 24px 7px 10px;background-position:right 8px center}
+.favorite-search button{padding-inline:12px}
+.favorite-search{gap:8px}
+.favorite-search input{min-width:0}
+#placeCount:not(:empty){margin-top:12px}
+#favoriteRows{display:grid;gap:12px;margin-top:10px}
+.saved-place{border:1px solid var(--edge);border-radius:16px;padding:13px 14px 4px;background:#fff}
+.saved-place .place-line{gap:10px}
+.place-thumb{overflow:hidden;width:68px;height:68px;flex:0 0 68px;border-radius:12px;background:var(--sage)}
+.place-thumb img{width:100%;height:100%;object-fit:cover;color:var(--mute);font-size:.76rem}
+.place-line .text{font-size:.8rem;flex:none;gap:3px}
+.place-name{text-align:left;display:block;line-height:1.5;font-size:1rem}
+.place-name small{display:block;font-weight:400;margin-top:3px}
+.pin-badge{font-size:.72rem;color:var(--gold);background:var(--soft);padding:2px 5px;border-radius:5px;margin-right:5px}
+.place-address,.place-note{margin-top:8px;font-size:.86rem;white-space:pre-wrap}
+.place-address{color:var(--mute)}
+.place-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.place-tags span{font-size:.76rem;border-radius:7px;background:#edf4ed;color:var(--green);padding:2px 7px}
+.place-note{background:#f8f9f5;border-radius:9px;color:#465f54;padding:8px 10px}
+.saved-place .place-tools{border-top:1px solid #edf1eb;margin-top:10px;gap:0}
+.saved-place .place-tools button{flex:1;min-height:42px}
+.place-empty{text-align:center;padding:25px 16px;background:#f6f9f5;border-radius:16px}
+.place-empty h3{margin:10px 0 6px}
+.place-empty button{margin-top:17px}
+.place-full{display:block;width:100%;max-height:57dvh;object-fit:contain;border-radius:12px;margin-top:12px}
+.place-full+.pair a{flex:1;text-decoration:none;font-size:.9rem;text-align:center}
+.place-form>.fields{gap:12px}
+.photo-field{display:grid;gap:6px;background:#f5f8f4;padding:10px 12px 12px;border-radius:15px}
+.photo-field .row{min-height:30px;font-size:.9rem}
+.photo-field .row button{min-height:30px;color:#925334;font-size:.8rem}
+.photo-field .meta:empty{display:none}
+.photo-field img{width:100%;max-height:190px;border-radius:10px;object-fit:contain}
+.photo-field .pair button{font-size:.87rem;padding-inline:6px}
+.place-pills{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:5px}
+.place-pills label{position:relative;cursor:pointer}
+.place-pills input{position:absolute;opacity:0;inset:0;cursor:pointer;margin:0;height:100%;min-height:0}
+.place-pills span{font-weight:450;font-size:.81rem;padding:8px 1px;text-align:center;border:1px solid var(--edge);border-radius:11px}
+.place-pills input:checked+span{background:var(--sage);border-color:var(--green);color:var(--green);font-weight:650}
+.place-pills input:focus-visible+span{outline:2px solid var(--gold)}
+.place-form>.pair{position:sticky;bottom:0;background:var(--paper);padding:9px 0;margin-top:5px}
+.place-form .err,.place-form textarea,.place-form input{scroll-margin-block:70px}
+.place-form #deletePlace{color:#89442c}
+@media(max-width:365px){
+ .place-pills{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .place-filters select{font-size:.78rem;padding-left:6px;padding-right:18px}
+ .place-tools{gap:9px}
+ .place-tools .text{font-size:.8rem;gap:3px}
+ .saved-place{padding-inline:10px}
+ .place-line .text svg{display:none}
+ .place-thumb{width:54px;height:54px;flex:0 0 54px}
+}

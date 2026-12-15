@@ -1,0 +1,9 @@
+.place-maps .row{margin-bottom:4px}
+.place-maps .text{min-height:44px}
+.place-maps textarea{resize:vertical}
+#mapStatus:not(:empty){margin-top:7px;color:var(--green)}
+.map-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 12px}
+.map-links a{display:flex;align-items:center;justify-content:center;gap:6px;font-size:.92rem;font-weight:550;min-height:46px;padding:10px 5px;text-decoration:none}
+.map-links a:first-child{grid-column:1/-1}
+.map-links a[aria-disabled=true]{opacity:.5;cursor:default}
+#mapBack{margin-top:6px}

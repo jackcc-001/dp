@@ -9,6 +9,19 @@ const source=file=>fs.readFileSync(path.join(__dirname,'../public',file+'.js'),'
 const organizer=source('organizer')
 const example={id:'place1',city:'东京',title:'银座三越',note:'自己用的休息地点'}
 
+test('收藏按城市、地址、备注联合搜索，常用在前，照片和分类、标签能叠加筛选',()=>{
+ const search=runInNewContext(organizer+'\n;matchingFavorites',{})
+ const all=[example,{...example,id:'shop',title:'商场',details:{address:'東口 Ｂ１',pin:true,category:'购物',tags:['雨天可去','有座位'],photoId:'1'.repeat(32)}},
+  {...example,id:'rest',title:'甜品店',city:'大阪',details:{category:'美食',tags:['有座位']}}]
+ const matches=state=>search(all,state).map(item=>item.id)
+ assert.deepEqual(matches({}),['shop','place1','rest'])
+ assert.deepEqual(matches({filter:'photo',tag:'有座位',query:'东京   b1 休息',category:'购物'}),['shop'])
+ assert.deepEqual(matches({filter:'pin'}),['shop'])
+ assert.deepEqual(matches({filter:'photo',category:'美食'}),[])
+ assert.deepEqual(matches({tag:'有座位',query:'大阪'}),['rest'])
+ assert.deepEqual(all.map(item=>item.id),['place1','shop','rest'])
+})
+
 test('旧手帖自动补齐设置和空收藏，不改城市、时区和旧账',()=>{
  const old={version:3,region:{...Book.japan,currency:'CNY'},profile:{name:'测试',about:''},trips:[],blocks:[]}
  const upgraded=Book.read(old)
@@ -82,6 +95,26 @@ test('复用路线按白名单提取地点，清空上一单的碰面点、备�
  const {placesReused}=runInNewContext(organizer+'\n;({placesReused})',{})
  assert.equal(placesReused(template.route,' 新站点\n 车站 '),true)
  assert.equal(placesReused(template.route,'新站点'),false)
+})
+
+test('新旧收藏可一起读写，空详情沿用原格式，保留有效地址、标签、置顶和照片编号',()=>{
+ const details={address:'地'.repeat(150),category:'休息',tags:['少走路','有座位'],pin:true,photoId:'0123456789abcdef'.repeat(2)}
+ const place={...example,id:'place2',title:'公园',details}
+ const raw={...Book.blank(),favorites:[example,{...place,details:{...details,tags:[...details.tags,'少走路'],photo:'data:image/jpeg;base64,AA=='}}]}
+ const copy=Book.read(raw)
+ assert.deepEqual(copy.favorites,[example,place])
+ assert.deepEqual(Book.read(JSON.parse(JSON.stringify(copy))),copy)
+ assert.deepEqual(Book.read({...raw,favorites:[{...example,details:{address:'  ',tags:[],pin:false}}]}).favorites,[example])
+ assert.throws(()=>Book.read({...raw,favorites:[example,{...place,title:example.title}]}))
+})
+
+test('收藏详情拒绝错误类型、无效标签、过长或多行地址和不合规照片编号',()=>{
+ const db=Book.blank(),photoId='a'.repeat(32)
+ for(const details of [null,[],false,'地址',{address:12},{address:'路'.repeat(151)},{address:'东京\n公园'},
+  {category:'新分类'},{category:null},{tags:'有座位'},{tags:['有座位','未知']},{tags:Array(Book.placeTags.length+1).fill('有座位')},
+  {pin:1},{pin:'true'},{photoId:null},{photoId:photoId.toUpperCase()},{photoId:photoId.slice(1)},{photoId:photoId+'b'},{photoId:'g'.repeat(32)}]){
+  assert.throws(()=>Book.read({...db,favorites:[{...example,details}]}),JSON.stringify(details))
+ }
 })
 
 test('同城收藏去重，私人备注不写入路线选项，超长地点在保存前拦截',()=>{

@@ -24,6 +24,7 @@
 .slot-form .err{scroll-margin-bottom:70px}
 .service-fields,.intro-fields{display:grid;gap:8px;min-width:0}
 .service-fields{border-top:1px solid var(--edge);padding-top:6px}
+.two.trip-name{grid-template-columns:minmax(0,1fr) minmax(76px,.45fr)}
 .card-choices .row{font-size:.9rem;font-weight:550;color:#365247}
 .card-choices .text,.intro-fields .text{font-size:.82rem}
 .intro-fields>.row{min-height:36px}

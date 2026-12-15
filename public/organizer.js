@@ -54,12 +54,15 @@ function defaultsEditor(callback,cityFirst=false){
 }
 
 // 在行程中只取地点名，收藏备注永不进入客人的行程单。
-function favoritePicker(){
+function favoritePicker(mode){
  if(!db.favorites.length)return ''
- return `<label class="favorite-picker">从收藏中添加<select id="favoritePicker"><option value="">选择一个地点</option>${db.favorites.map(item=>`<option value="${item.id}">${escapeText(item.city)} · ${escapeText(item.title)}</option>`).join('')}</select></label>`
+ const meeting=mode==='meet'
+ const places=[...db.favorites].sort((a,b)=>Number(!!b.details?.pin)-Number(!!a.details?.pin))
+ const label=meeting?'从收藏选碰面地点':'从收藏中添加'
+ return `<select class="favorite-picker" id="${meeting?'meetPicker':'favoritePicker'}" aria-label="${label}"><option value="">${label}</option>${places.map(item=>`<option value="${item.id}">${item.details?.pin?'★ ':''}${escapeText(item.city)} · ${escapeText(item.title)}</option>`).join('')}</select>`
 }
-function wireFavoritePicker(target){
- const picker=get('#favoritePicker')
+function wireFavoritePicker(target,mode){
+ const picker=get(mode==='meet'?'#meetPicker':'#favoritePicker')
  if(!picker)return
  const input=sheet.querySelector('form').elements[target]
  picker.onchange=()=>{
@@ -86,44 +89,181 @@ function favoriteIssue(place,except){
  if(db.favorites.length>=10000&&!except)return '收藏已达上限，请先整理已有地点。'
  if(db.favorites.some(other=>other!==except&&Book.favoriteKey(other)===Book.favoriteKey(place)))return '这个城市已有同名收藏。'
 }
-function favoriteList(query=''){
- modal('我的收藏地点',`<div class="row favorite-search"><input id="favoriteSearch" type="search" aria-label="搜索收藏" placeholder="搜地点、城市或备注" maxlength="80" value="${escapeText(query)}">${btn('addFavorite','收藏地点','secondary','plus')}</div>
- <p class="meta">私人备注仅自己可见。添加到路线时只使用地点名称。</p>
- <div id="favoriteRows" aria-live="polite"></div>`)
- const search=get('#favoriteSearch')
+function matchingFavorites(places,{query='',category='',tag='',filter=''}){
+ const words=query.trim().normalize('NFKC').toLowerCase().split(/\s+/)
+ return places.filter(place=>{
+  const details=place.details||{}
+  if(filter==='pin'&&!details.pin||filter==='photo'&&!details.photoId)return false
+  if(category&&details.category!==category||tag&&!details.tags?.includes(tag))return false
+  const text=[place.city,place.title,place.note,details.category,details.address,...(details.tags||[])].join(' ').normalize('NFKC').toLowerCase()
+  return words.every(word=>text.includes(word))
+ }).sort((a,b)=>Number(!!b.details?.pin)-Number(!!a.details?.pin))
+}
+function favoriteList(state={}){
+ const options=(list,value)=>list.map(x=>`<option ${value===x?'selected':''}>${x}</option>`).join('')
+ modal('我的收藏地点',`<div class="row favorite-search"><input id="favoriteSearch" type="search" aria-label="搜索收藏" placeholder="搜地点、城市、地址或备注" maxlength="80" value="${escapeText(state.query)}"><button type="button" id="newPlace" class="primary">${icon('plus',17)}收藏地点</button></div>
+ <div class="place-filters" ${db.favorites.length?'':'hidden'}>
+  <select aria-label="收藏范围" id="placeFilter"><option value="">全部收藏</option><option value="pin">常用</option><option value="photo">有照片</option></select>
+  <select aria-label="筛选分类" id="placeCategory"><option value="">全部分类</option>${options(Book.categories,state.category)}</select>
+  <select aria-label="筛选标签" id="placeTag"><option value="">全部标签</option>${options(Book.placeTags,state.tag)}</select>
+ </div>
+ <div id="placeCount" class="meta" role="status"></div><div id="favoriteRows"></div>`)
+ const search=get('#favoriteSearch'),rows=get('#favoriteRows')
+ const filter=get('#placeFilter'),category=get('#placeCategory'),tag=get('#placeTag')
+ filter.value=state.filter||''
+ get('#newPlace').onclick=()=>favoriteEditor(null,state)
  function draw(){
-  const key=search.value.trim().toLowerCase()
-  const found=db.favorites.filter(item=>[item.title,item.city,item.note].some(value=>value.toLowerCase().includes(key)))
-  get('#favoriteRows').innerHTML=found.map(item=>
-   `<button type="button" class="favorite-item" data-do="favorite:${item.id}"><span class="fit"><strong>${escapeText(item.title)}</strong><small>${escapeText(item.city)}${item.note?' · '+escapeText(item.note):''}</small></span>${icon('edit',17)}</button>`
-  ).join('')||`<p class="tip">${key?'没找到这个地点。':'把喜欢的店、休息点或雨天去处存起来。新建行程或加地点时可以直接选用。'}</p>`
+  Object.assign(state,{query:search.value,category:category.value,tag:tag.value,filter:filter.value})
+  const found=matchingFavorites(db.favorites,state)
+  get('#placeCount').textContent=db.favorites.length?`${found.length} 个地点 · 只有地点名会加入行程`:''
+  rows.innerHTML=found.slice(0,state.limit||20).map((item,i)=>{
+   const {photoId,pin,address,tags=[],category}=item.details||{}
+   const caption=[item.city,category].filter(Boolean).join(' · ')
+   return `<article class="saved-place" data-index="${i}">
+    <div class="row place-line">
+     ${photoId?`<button class="place-thumb" data-op="view" aria-label="查看${escapeText(item.title)}照片"><img data-photo="${photoId}" alt="照片"></button>`:''}
+     <button type="button" class="fit place-name" data-op="edit"><strong>${pin?'<span class="pin-badge">常用</span>':''}${escapeText(item.title)}</strong><small>${escapeText(caption)}</small></button>
+     <button class="text" data-op="edit" aria-label="编辑${escapeText(item.title)}">${icon('edit',16)}编辑</button>
+    </div>
+    ${address?`<p class="place-address">${escapeText(address)}</p>`:''}
+    ${tags.length?`<div class="place-tags">${tags.map(value=>`<span>${escapeText(value)}</span>`).join('')}</div>`:''}
+    ${item.note?`<p class="place-note">${escapeText(item.note)}</p>`:''}
+    <div class="place-tools">
+     <button type="button" class="text" data-op="map">${icon('map',16)}地图</button>
+     <button type="button" class="text" data-op="add">${icon('plus',16)}加入行程</button>
+    </div></article>`
+  }).join('')||(db.favorites.length?'<p class="tip">没有符合条件的地点。</p><button class="text wide" data-op="clear">清除筛选</button>':
+    `<div class="place-empty">${icon('heart',32)}<h3>下次还想来这里</h3><p class="sub">拍下店面或入口，记下好找的路标。下次带客，按「雨天可去」「有座位」就能找到。</p><button class="secondary" data-op="new">收藏第一个地点</button></div>`)
+  if(found.length>(state.limit||20))rows.insertAdjacentHTML('beforeend','<button type="button" class="text wide" data-op="more">再看一些</button>')
+  FavoritePhotos.thumbnails(rows)
+  rows.onclick=event=>{
+   const target=event.target.closest('[data-op]')
+   if(!target)return
+   const op=target.dataset.op
+   if(op==='more'){state.limit=(state.limit||20)+20;draw();return}
+   if(op==='clear'){favoriteList();return}
+   if(op==='new'){favoriteEditor(null,state);return}
+   const item=found[+target.closest('article').dataset.index]
+   state.scroll=sheet.scrollTop
+   const back=()=>favoriteList(state)
+   if(op==='view')viewPlacePhoto(item,back)
+   if(op==='edit')favoriteEditor(item,state)
+   if(op==='add')addFavoriteStop(item,back)
+   if(op==='map'){
+    const {city,title}=item
+    const region=city===db.region.city?db.region:{}
+    PlaceMaps.show({title,city,address:item.details?.address,zone:region.zone,map:region.map},back)
+   }
+  }
  }
- search.oninput=draw
+ search.oninput=category.onchange=tag.onchange=filter.onchange=()=>{state.limit=20;state.scroll=0;draw()}
  draw()
+ sheet.scrollTop=state.scroll||0
 }
-function favoriteEditor(item){
- const query=get('#favoriteSearch')?.value||''
+async function viewPlacePhoto(place,back){
+ modal('地点照片',`<h3>${escapeText(place.title)}</h3><p class="meta" role="status" id="photoStatus">正在读取照片…</p>
+  <img class="place-full" alt="地点照片" hidden>
+  <div class="pair"><button type="button" class="plain" id="photoBack">返回收藏</button><a class="primary" download="收藏地点.jpg" hidden>保存照片</a></div>`)
+ const note=get('#photoStatus'),img=sheet.querySelector('.place-full'),link=sheet.querySelector('a[download]')
+ get('#photoBack').onclick=back
+ try{
+  const photo=await FavoritePhotos.read(place.details.photoId)
+  if(!note.isConnected||!sheet.open)return
+  img.src=link.href=photo
+  img.hidden=link.hidden=false
+  note.textContent='也可以长按照片保存。'
+ }catch{note.textContent='照片暂时无法打开，请检查网络或在原设备查看。'}
+}
+// 只放入地点名称，不带入地点照片、地址、私人备注或客人信息。
+function addFavoriteStop(place,back){
+ const targets=allowed(db.trips).filter(t=>!isDemo(t.id)&&!Book.isPast(t))
+  .sort((a,b)=>Number(b.id===db.id)-Number(a.id===db.id)||a.date.localeCompare(b.date)||a.start-b.start)
+ const choices=targets.map(t=>[t.id,t.date+' '+time(t.start)+' · '+t.region.city+' · '+t.title])
+ form('加入行程',`<h3>${escapeText(place.title)}</h3>`+
+  (targets.length?selectField('选择行程','destination',choices,targets[0].id)+
+    '<p class="meta" id="addPlaceTip"></p><button type="button" class="text" id="placeTrip">用这个地点新建行程</button>':
+    '<p class="tip">还没有可添加的行程。新建时会用这里作为碰面地点。</p>'),
+  targets.length?'添加到路线':'用这个地点新建行程',data=>{
+   if(!targets.length){tripEditor(null,null,place);return}
+   const t=targets.find(row=>row.id===data.destination)
+   if(!t||Book.isPast(t))return '请重新选择未结束的行程。'
+   if(t.stops.some(stop=>stop.title===place.title))return '这条路线已经有这个地点。'
+   if(t.stops.length>=10000)return '路线已达上限，请先整理已有地点。'
+   t.stops.push({title:place.title,text:''})
+   changed('已加到「'+t.title+'」的路线末尾',false,'trip')
+  },'<button type="button" id="addBack" class="plain">返回收藏</button>')
+ get('#addBack').onclick=back
+ if(targets.length){
+  const pick=sheet.querySelector('form').elements.destination
+  pick.onchange=()=>{
+   const different=targets.find(t=>t.id===pick.value)?.region.city!==place.city
+   get('#addPlaceTip').textContent=(different?'这处收藏在'+place.city+'，与行程城市不同，请核对。':'')+'加在路线末尾，只带入地点名。'
+  }
+  pick.onchange()
+  get('#placeTrip').onclick=()=>tripEditor(null,null,place)
+ }
+}
+function favoriteEditor(item,state={},seed={}){
+ const {category,address,tags=[],pin,photoId}=item?.details||{}
+ const back=()=>state?favoriteList(state):sheet.close()
+ const presets=Book.categories.map(label=>[label,label])
  form(item?'编辑收藏':'收藏地点',
-  field('地点名称','title',item?.title||'','text','required maxlength="60" placeholder="例如 伊东屋"')+
-  field('城市','city',item?.city||db.region.city,'text','required maxlength="32"')+
-  box('私人备注（可选）','note',item?.note||'')+
-  (item?btn('removeFavorite:'+item.id,'移除收藏','text'):''),
+  field('地点名称','title',item?.title||seed.title||'','text','required maxlength="60" placeholder="例如 银座三越"')+
+  `<div class="two">${field('城市','city',item?.city||seed.city||db.region.city,'text','required maxlength="32"')}${selectField('分类','category',[['','未分类'],...presets],category)}</div>`+
+  FavoritePhotos.fields()+
+  field('地址或入口（可选）','address',address,'text','maxlength="150" placeholder="可粘贴日文地址，用于地图搜索"')+
+  `<div><span class="meta">适合什么场合？可多选</span><div class="place-pills">${Book.placeTags.map(tag=>`<label><input type="checkbox" value="${tag}" ${tags.includes(tag)?'checked':''}><span>${tag}</span></label>`).join('')}</div></div>`+
+  box('私人备注（可选）','note',item?.note||'').replace('rows="3"','rows="2" placeholder="例如 周二休息，二楼有座，午饭前去人少"')+
+  `<label class="check"><input type="checkbox" name="pin" ${pin?'checked':''}>设为常用，选地点时排在前面</label>`+
+  (item?'<button type="button" class="text" id="deletePlace">移除收藏</button>':''),
   '保存收藏',data=>{
-   const issue=favoriteIssue(data,item)
+   const place={id:item?.id||getId(),title:data.title,city:data.city,note:data.note}
+   const issue=favoriteIssue(place,item)
    if(issue)return issue
-   if(item)Object.assign(item,data)
-   else db.favorites.unshift({id:getId(),...data})
+   const details={}
+   if(data.category)details.category=data.category
+   if(data.address)details.address=data.address
+   if(data.pin)details.pin=true
+   const selected=Array.from(node.querySelectorAll('.place-pills input:checked'),x=>x.value)
+   if(selected.length)details.tags=selected
+   commit(place,details)
+  },'<button type="button" id="placeBack" class="plain">返回</button>')
+ const node=sheet.querySelector('form'),savePicture=FavoritePhotos.attach(node,photoId)
+ node.classList.add('place-form')
+ get('#placeBack').onclick=back
+ if(item)get('#deletePlace').onclick=()=>removeFavorite(item,state)
+ async function commit(place,details){
+  if(sheet.oncancel)return
+  const locked=Array.from(sheet.querySelectorAll('button:enabled,input:enabled,textarea:enabled,select:enabled'))
+  locked.forEach(field=>field.disabled=true)
+  sheet.oncancel=event=>event.preventDefault()
+  node.querySelector('.err').textContent=''
+  try{
+   const id=await savePicture()
+   if(!node.isConnected||!sheet.open)return
+   if(id)details.photoId=id
+   if(Object.keys(details).length)place.details=details
+   if(item)db.favorites.splice(db.favorites.indexOf(item),1,place)
+   else db.favorites.unshift(place)
    save('favorite')
+   FavoritePhotos.discard(photoId)
+   render()
    if(!account&&!storageOk){sheet.close();tell(guestWarning());return}
-   favoriteList()
-  },btn('favorites','返回','plain'))
- sheet.querySelector('[data-do="favorites"]').onclick=event=>{event.stopPropagation();favoriteList(query)}
+   if(state)favoriteList(item?state:{})
+   else{sheet.close();tell('收藏已更新')}
+  }catch(error){if(node.isConnected)dataError(error.message||'保存失败，请重试。')}
+  finally{sheet.oncancel=null;locked.forEach(field=>field.disabled=false)}
+ }
 }
-function removeFavorite(item){
- form('移除收藏？',`<p>「${escapeText(item.title)}」将从收藏中移除，已安排的路线保持不变。</p>`,'确认移除',()=>{
+function removeFavorite(item,state){
+ form('移除收藏？',`<p>「${escapeText(item.title)}」和它的收藏照片、备注将一并移除，已安排的路线保持不变。</p>`,'确认移除',()=>{
   db.favorites=db.favorites.filter(entry=>entry!==item)
   save()
+  FavoritePhotos.discard(item.details?.photoId)
+  render()
   if(!account&&!storageOk){sheet.close();tell(guestWarning());return}
-  favoriteList()
- },btn('favorites','先留着','plain'))
+  if(state)favoriteList(state)
+  else sheet.close()
+ },'<button type="button" id="keepPlace" class="plain">先留着</button>')
+ get('#keepPlace').onclick=()=>favoriteEditor(item,state)
 }

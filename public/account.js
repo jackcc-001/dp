@@ -10,6 +10,7 @@ if(channel)channel.onmessage=()=>{
 let account='',revision=0,syncError='',dirty=false,saving=false
 let storageOk=true,guestError=false,guestConflict=false,guestSnapshot=null,db
 const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
+const placeStorageKey='tokyo-techo-3'
 const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
@@ -65,9 +66,11 @@ document.addEventListener('visibilitychange',recordOpen)
 
 // 旧页面仍会整本写回旧键。新版首次保存才另存，之后只允许手动核对旧页新增的记录。
 function guestRaw(legacy=false){
+ const detailed=localStorage.getItem(placeStorageKey)
  const current=localStorage.getItem(storageKey)
- if(legacy)return current===null?null:localStorage.getItem(legacyStorageKey)
- return current??localStorage.getItem(legacyStorageKey)
+ if(legacy==='previous')return detailed===null?null:current
+ if(legacy)return current===null&&detailed===null?null:localStorage.getItem(legacyStorageKey)
+ return detailed??current??localStorage.getItem(legacyStorageKey)
 }
 function guestBook(){
  guestConflict=false
@@ -135,7 +138,9 @@ function save(...features){
     const next=JSON.stringify(db)
     if(guestRaw()!==guestSnapshot)guestConflict=true
     else{
-     localStorage.setItem(storageKey,next)
+     // V3.4 的读写会丢弃收藏详情。用到详情后才分开保存，两份旧手帖都可单独核对。
+     const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
+     localStorage.setItem(hasDetails?placeStorageKey:storageKey,next)
      guestSnapshot=next
      storageOk=true
      dirty=false
@@ -159,7 +164,7 @@ async function flush(){
   while(dirty){
    dirty=false
    const features=[...pendingFeatures]
-   const response=await api('book',{account,revision,book:db})
+   const response=await api('book',{account,revision,book:db,placeDetails:1})
    revision=response.revision
    for(const feature of features){
     pendingFeatures.delete(feature)
@@ -256,7 +261,11 @@ function accountMenu(){
  <div class="row"><div><h3>我的信息</h3><p class="sub">${escapeText(db.profile.name)||'可约卡上的公开介绍'}</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
  ${HomeScreen.available()?btn('install','添加到手机桌面','secondary','phone'):''}
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
+ ${db.favorites.some(place=>place.details?.photoId)?'<p class="meta">JSON 备份含收藏文字和标签，不含照片。需要保留照片时请在收藏里单独保存。</p>':''}
  ${local?btn('move','从本机访客导入','secondary'):'' }
+ ${localStorageAvailable('previous')?`<details class="optional"><summary>上一版访客记录</summary><div class="fields">
+ <p class="sub">如果还用过旧页面，可以核对它新增的记录。已有记录会保留。</p>
+ <div class="pair">${btn('previousMove','核对并导入','secondary')}${btn('previousBackup','导出上一版','plain')}</div></div></details>`:''}
  ${localStorageAvailable(true)?`<details class="optional"><summary>旧版访客记录</summary><div class="fields">
  <p class="sub">如果旧页面后来又记了新单，可以核对后补到${account?'当前账号':'当前访客手帖'}。相同编号会跳过，旧版原件保留。${account?'':'含历史记录时需先登录。'}</p>
  <div class="pair">${btn('legacyMove','核对并导入','secondary')}${btn('legacyBackup','导出旧版备份','plain')}</div></div></details>`:''}
@@ -286,6 +295,13 @@ function dataError(message){
 function importBook(raw,includeDemo){
  try{
   const incoming=Book.read(JSON.parse(raw))
+  // 照片仅属于来源浏览器或账号。不能用导入的编号读取或上传其他位置的照片。
+  const hasPhotos=incoming.favorites.some(place=>place.details?.photoId)
+  if(hasPhotos)for(const item of incoming.favorites){
+   if(!item.details?.photoId)continue
+   delete item.details.photoId
+   if(!Object.keys(item.details).length)delete item.details
+  }
   if(!account&&[...incoming.trips,...incoming.blocks].some(t=>Book.isPast(t))){signInForHistory();return}
   const hasSample=incoming.trips.some(t=>t.id==='sample')||incoming.blocks.some(b=>demoId(b.id))
   if(hasSample&&includeDemo===undefined){
@@ -310,7 +326,7 @@ function importBook(raw,includeDemo){
   if(!pristine&&!trips.length&&!blocks.length&&!favorites.length)throw Error('没有新的行程、私人安排或收藏可导入，已有资料和设置会保留。')
   if([db.trips.length+trips.length,db.blocks.length+blocks.length,db.favorites.length+favorites.length].some(n=>n>10000))throw Error('导入后记录超过上限，请先整理备份。')
   const destination=page==='trips'||page==='bills'?page:''
-  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${pristine?'常用设置和个人介绍会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${hasPhotos?'照片留在原账号或原浏览器，不随导入迁移。':''}${pristine?'常用设置和个人介绍会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
    if(pristine)db=incoming
    else{db.trips.push(...trips);db.blocks.push(...blocks);db.favorites.push(...favorites);if(trips.length)db.id=trips[0].id}
    page=destination||startPage();day=trip()?.date||today();changed('已导入，请核对档期与费用',true)
@@ -343,11 +359,11 @@ async function accountAction(key){
  }
  if(key==='retry'){flush();return}
  if(key==='import'){importPrompt();return}
- if((key==='move'&&account)||key==='legacyMove'||key==='legacyBackup'){
+ if((key==='move'&&account)||['legacyMove','legacyBackup','previousMove','previousBackup'].includes(key)){
   try{
-   const raw=guestRaw(key!=='move')
+   const raw=guestRaw(key.startsWith('previous')?'previous':key!=='move')
    if(raw===null){dataError('未找到这份访客记录，请重新打开数据管理。');return}
-   if(key!=='legacyBackup')importBook(raw)
+   if(!key.endsWith('Backup'))importBook(raw)
    else{
     const old=Book.read(JSON.parse(raw))
     if(!account&&[...old.trips,...old.blocks].some(t=>Book.isPast(t))){signInForHistory();return}

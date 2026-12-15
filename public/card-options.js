@@ -19,11 +19,44 @@ const CardOptions=(()=>{
  }
  const styles=Object.keys(intros)
  const matchedIntro=text=>styles.filter(style=>intros[style]===text)
- const limit=86
+ const limit=86,tripLimit=80
  const parts=text=>[...new Set(text.split(/[·、，,\n]+/).map(s=>s.trim()).filter(Boolean))]
- function toggle(text,service){
+ function toggled(text,service){
   const items=parts(text)
-  return (items.includes(service)?items.filter(item=>item!==service):[...items,service]).join(' · ')
+  return items.includes(service)?items.filter(item=>item!==service):[...items,service]
+ }
+ const toggle=(text,service)=>toggled(text,service).join(' · ')
+ // 行程沿用旧版单个字符串。用顿号分隔，全选也能放进 80 字以内。
+ const toggleTrip=(text,service)=>toggled(text.trim()==='陪同'?'':text,service).join('、')
+ function tripKind(text,initial='陪同'){
+  // 只改行程时间等信息时保留旧服务原文，包括旧名称、分隔符及手写内容。
+  if(text===initial.replace(/\r\n?/g,'\n').trim())return initial
+  return parts(text).join('、')||'陪同'
+ }
+
+ const hints=new Map([
+  ['城市散步',['帮客人记下喜欢的小店','看看大家随身的东西都带齐了没，顺路指一指回去的车站。']],
+  ['购物陪同',['帮忙留意客人想买的东西','离店前看看购物袋、小票和寄存柜的东西有没有拿齐。']],
+  ['拍照陪同',['把约好的合照发给客人','可以一起看几张照片，确认喜欢的风格和约好的返图日期。']],
+  ['美食探店',['确认餐厅是否需要预约','可以把今天喜欢的店名留给客人，方便下次再来。']],
+  ['亲子出游',['找个能停推车的休息点','提醒家长看看玩具、水杯和随身物品有没有收好。']],
+  ['长辈陪同',['确认回程车站的电梯位置','一起确认回程路线，指一指好走的车站入口。']],
+  ['动漫巡礼',['记下客人想打卡的场景','看看想去的取景地还有没有遗漏，确认周边都带齐了。']],
+  ['日语翻译',['整理约好的后续事项','把双方确认好的时间、地点和后续事项写给客人。']],
+  ['机场接站',['核对航站楼和接站出口','提醒客人清点行李和随身物品，确认接下来在哪儿乘车。']],
+  ['陪诊就医',['确认报到地点和集合时间','一起核对资料是否带齐，确认对方知道下次预约的时间和地点。']],
+  ['行程规划',['确认明天首站的营业时间','和客人核对下一段行程的时间和地点。']],
+  ['租房看房',['确认下一处看房时间','核对看过的房源和约好的后续时间，提醒客人收好资料。']],
+  ['接送陪同',['核对接送地点','提醒客人看看手机、证件和行李有没有落在车里。']],
+  ['日语陪同',['整理约好的后续事项','确认客人拿好了材料，记清下一次预约的时间和地点。']],
+  ['旅拍陪同',['周五前发精修照片','可以一起看几张照片，确认喜欢的风格和约好的返图日期。']]
+ ])
+ hints.set('翻译陪同',hints.get('日语翻译'))
+ hints.set('陪诊',hints.get('陪诊就医'))
+ function serviceHints(kind){
+  const first=parts(kind).find(item=>hints.has(item))
+  const [task,finish]=hints.get(first)||['帮忙留意客人想买的东西','确认随身物品带齐，顺手指一下回去的方向。']
+  return {task,finish}
  }
 
  // 保持每项服务完整，长的自填内容按可见字符换行。
@@ -60,6 +93,6 @@ const CardOptions=(()=>{
   if(row.length)lines.push(row.join(' · '))
   return lines
  }
- return {intros,styles,services,matchedIntro,limit,parts,toggle,wrap,titleLines}
+ return {intros,styles,services,matchedIntro,limit,parts,toggle,tripLimit,toggleTrip,tripKind,serviceHints,wrap,titleLines}
 })()
 if(typeof module!=='undefined')module.exports=CardOptions

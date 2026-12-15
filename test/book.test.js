@@ -193,11 +193,13 @@ test('待处理含定金、待定价、多收与未收，结清需要定金也�
  assert.deepEqual(Book.list(all,{mode:'paid'}),[row])
  assert.equal(Book.list(all,{mode:'due'}).length,3)
 })
-test('浏览器端不再链接地图服务或请求位置',()=>{
+test('地图链接只在独立选择器里生成，手帖不定位或预先加载地图',()=>{
  for(const filename of ['app.js','book.js','account.js','index.html']){
   const contents=fs.readFileSync(path.join(__dirname,'../public',filename),'utf8')
   assert.doesNotMatch(contents,/uri\.amap\.com|amap:\/\/|google\.com\/maps|navigator\.geolocation|附近设施/)
  }
+ const service=fs.readFileSync(path.join(__dirname,'../public/place-maps.js'),'utf8')
+ assert.doesNotMatch(service,/navigator\.geolocation|fetch\(|window\.open\(|<iframe|location\.href/)
 })
 
 

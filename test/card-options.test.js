@@ -2,7 +2,8 @@
 const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const Book=require('../public/book')
-const {services,styles,intros,matchedIntro,limit,parts,toggle,titleLines,wrap}=require('../public/card-options')
+const {services,styles,intros,matchedIntro,limit,parts,toggle,titleLines,wrap,
+ tripLimit,toggleTrip,tripKind,serviceHints}=require('../public/card-options')
 
 test('可约卡保留自填服务和选择顺序，再点取消，空白与重复项目不计入',()=>{
  const mixed='  美术馆看展、城市散步，拍照陪同\n城市散步  '
@@ -14,6 +15,45 @@ test('可约卡保留自填服务和选择顺序，再点取消，空白与重�
  const all=services.reduce(toggle,'')
  assert.ok(all.length<=limit)
  assert.deepEqual(parts(all),services)
+})
+
+test('行程共用可约卡的服务选项，支持多选和自填，全部取消时按陪同保存',()=>{
+ assert.equal(tripKind(''),'陪同')
+ assert.equal(tripKind('  ·，  ','购物陪同'),'陪同')
+ assert.equal(toggleTrip('陪同','日语翻译'),'日语翻译')
+ const custom=toggleTrip('周末看展','机场接站')
+ assert.equal(custom,'周末看展、机场接站')
+ assert.equal(toggleTrip(custom,'机场接站'),'周末看展')
+ assert.equal(tripKind('机场接站 · 日语翻译，机场接站'),'机场接站、日语翻译')
+ const all=services.reduce(toggleTrip,'')
+ assert.equal(tripLimit,80)
+ assert.ok(all.length<=tripLimit)
+ assert.deepEqual(parts(all),services)
+ assert.equal(services.reduce(toggleTrip,all),'')
+})
+
+test('旧版、手填和多选服务可原样保存、重开并复用，仍遵守 80 字上限',()=>{
+ const trip={id:'original',date:'2026-12-15',title:'旧记录',start:540,end:720,people:2,price:100,
+  paid:0,extras:[],expenses:[],stops:[{title:'车站'}]}
+ const book=kind=>({...Book.blank(),trips:[{...trip,kind}]})
+ for(const original of ['陪同','旅拍陪同','商务陪同','  看展，逛街 · 拍照  ','自'.repeat(80),services.reduce(toggleTrip,'')]){
+  const data=Book.read(book(original))
+  const current=data.trips[0]
+  current.kind=tripKind(original==='陪同'?'':current.kind.trim(),current.kind)
+  const reopened=Book.read(JSON.parse(JSON.stringify(data)))
+  assert.equal(reopened.trips[0].kind,original)
+  assert.equal(Book.tripDraft(reopened,reopened.trips[0]).kind,original)
+ }
+ assert.throws(()=>Book.read(book('自'.repeat(81))))
+})
+
+test('待办和道别提示识别新旧服务名称，多选时取首个可识别项，不拼入手写内容',()=>{
+ for(const kind of services)assert.notDeepEqual(serviceHints(kind),serviceHints('陪同'))
+ assert.deepEqual(serviceHints('陪诊'),serviceHints('陪诊就医'))
+ assert.deepEqual(serviceHints('翻译陪同'),serviceHints('日语翻译'))
+ assert.equal(serviceHints('旅拍陪同').finish,serviceHints('拍照陪同').finish)
+ assert.deepEqual(serviceHints('手写类型、机场接站、购物陪同'),serviceHints('机场接站'))
+ assert.deepEqual(serviceHints('constructor、<b>自定义</b>'),serviceHints('陪同'))
 })
 
 test('服务标签与自我介绍分开，改名不覆盖原有的手写服务和旧介绍',()=>{
