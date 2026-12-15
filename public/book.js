@@ -162,6 +162,22 @@ function instant(date,minutes,region){
    return {id:entry.id,date:entry.date,title:string(entry.title),start:entry.start,end:entry.end,region:region(entry.region||book.region)}
   }
   book.profile={name:string(raw.profile.name,60),about:string(raw.profile.about)}
+  // 可约卡只记常用展示选项。金额和时长始终从当前常用设置取，不复制账单或定金。
+  if(raw.profile.offer!==undefined){
+   const value=raw.profile.offer,offer={}
+   check(value&&typeof value==='object'&&!Array.isArray(value))
+   for(const [key,limit] of [['kind',86],['terms',80]]){
+    if(value[key]===undefined)continue
+    const text=string(value[key],limit).trim()
+    if(text)offer[key]=text
+   }
+   for(const key of ['showPrice','showMinimum']){
+    if(value[key]===undefined)continue
+    check(typeof value[key]==='boolean')
+    if(value[key])offer[key]=true
+   }
+   if(Object.keys(offer).length)book.profile.offer=offer
+  }
   book.blocks=list(raw.blocks).map(b=>({...base(b),buffer:integer(b.buffer,360)}))
   book.trips=list(raw.trips).map(t=>{
    const trip=base(t)
@@ -252,54 +268,47 @@ function instant(date,minutes,region){
   if(now<instant(t.date,t.start,t.region))return '今天碰面'
   return now<instant(t.date,finish,t.region)?'约定时段内':'今天的行程'
  }
- function captions({city,zone,kind,date,start,end,name,about,windows}){
+ function captions({city,zone,kind,date,start,end,name,about,windows,quote='',terms=''}){
   if(windows?.length)({date,start,end}=windows[0])
   const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
-  const slot=`${start} – ${end}（${local}）`
-  const intro=[name?'嗨，我是'+name+' 👋':'',about].filter(Boolean).join('\n')
   const tag=city.replace(/[\s#]/g,'')
   const shortDate=date.replace(/^\d{4}年/,'').replace(/\s+/g,' ')
-  // 服务名称照原样展示。按第一项挑选小红书的开头和话题、朋友圈的简短邀约。
   const first=kind.split(/[·、，,／/]+/).find(part=>part.trim())||''
+  // 第一项服务决定开场与话题。只使用勾选的公开内容，朋友圈省去个人履历。
   const ideas=[
-   [/机场接站|机场接人/,'第一次落地，担心在机场找不到人？','提前对好航站楼和碰面标志，见面后一起找车站、看换乘。','机场接站','在哪个航站楼碰面，微信聊聊～'],
-   [/租房|看房/,'看房时，除了户型还想了解什么？','可以从最近的车站走到房子看看，顺路留意超市、便利店和沿街环境。','租房看房','有想看的房子，微信约时间一起去～'],
-   [/陪诊|就医/,'一个人去医院，想有人同行？','可以一起确认医院入口、报到和缴费的地方。先聊时间和区域就好，个人资料不用写在评论里。','生活','需要陪同的话，微信聊时间就好～'],
-   [/接送|接机|送机/,'带着行李，怎么碰面最方便？','可以先看看航站楼或车站里有哪些好找的标志，再商量在哪儿见。','出行','有行李一起走，微信聊聊在哪儿碰面～'],
-   [/商务|参展|会展/,'见客户、跑展会，中间留多久才从容？','先把见面和进场时间排好，给换乘和找入口留点余地。','商务出行','需要哪一段陪同，微信聊聊～'],
-   [/亲子|带娃|带孩子/,'带娃出门，午觉前后怎么安排？','挑一两个最想玩的地方，把吃饭、休息和临时停下来玩的时间也留出来。','亲子游','想带孩子去哪儿玩，微信聊聊～'],
-   [/长辈|爸妈|老人/,'和家里长辈出门，怎么走能少换几次车？','可以一起看看哪些地方离得近，沿途挑几处能坐下来歇脚的地方。','家庭旅行','想陪家人慢慢逛，微信聊聊路线～'],
-   [/动漫|动画|巡礼/,'动漫里那条熟悉的街，现实中是什么样？','从喜欢的场景里挑两三个顺路的，看看哪些能在公共区域取景，尽量不打扰附近居民。','动漫巡礼','想看哪部作品里的街景，微信告诉我～'],
-   [/咖啡|喫茶/,'喜欢老式喫茶店，还是街角的小咖啡馆？','围着想去的那家店逛一小圈，留点时间坐在窗边慢慢喝杯咖啡。','咖啡探店','有想喝的咖啡，微信约我一起去～'],
-   [/美食|探店|小吃|餐厅/,'旅行清单上，哪一口是你最想吃的？','从一家想吃的店出发，顺路逛逛附近的街巷，再给排队留点时间。','美食探店','想吃什么，微信和我说说～'],
-   [/旅拍|拍照|摄影/,'想带几张自然的旅行照回家？','喜欢河边的光，还是老街的招牌？可以先聊喜欢的风格，再一起挑取景点。','旅拍','喜欢什么拍照风格，微信聊聊～'],
-   [/日语翻译|日文翻译/,'出门在外，哪些场合需要日语翻译？','点餐、问路、到店咨询，都可以提前说说需要翻译的内容和地点。','日语翻译','需要哪方面的日语翻译，微信聊聊～'],
-   [/日语|日文/,'点餐、问路、逛店，哪句日语最难开口？','可以先聊聊会遇到的场景，一起理清想问的几句话。','日语交流','哪儿需要用到日语，微信和我说说～'],
-   [/翻译|口译/,'有场重要的见面，想找人一起去？','先聊聊场合和想确认的事情，再看需要哪些协助。','交流','需要怎样的沟通协助，微信聊聊～'],
-   [/交通|换乘|搭车|乘车/,'第一次换乘，最担心走错哪一段？','在哪站换车、从几号口出来，出发前可以一起捋一遍。','交通出行','哪段换乘没把握，微信聊聊～'],
-   [/行程规划|路线规划|行程安排|路线设计/,'想去的地方很多，怎么排才顺路？','先圈出最想去的几站，按片区分一分，再给每天留点自由活动的时间。','行程规划','想去的地方列好了吗？微信聊聊怎么安排～'],
-   [/购物|逛店|逛街/,'收藏夹里的店，怎么逛才顺路？','先挑两三家最想去的店，顺着街区慢慢逛，中途也能坐下来歇会儿。','逛街','有想逛的店，微信发我店名就好～'],
-   [/散步|漫步|街区|city\s*walk/i,'想留半天，慢慢逛一条小街吗？','从你想去的一家店出发，拐进旁边的小巷，走累了就找家咖啡店坐坐。','城市散步','想逛哪条街，微信聊聊～']
+   [/机场接站|机场接人/,'带着行李落地，先对好航站楼和出口，见面后一起找车站。','机场接站','在哪个航站楼碰面，提前对一下～'],
+   [/租房|看房/,'看完房，可以顺路走一遍到车站的路，看看附近的超市和便利店。','租房看房','有想看的房子，一起约个时间～'],
+   [/陪诊|就医/,'可以一起找医院入口、看报到和缴费指引。个人资料不用写在评论里。','生活','需要陪同的话，先聊时间和区域就好～'],
+   [/接送|接机|送机/,'行李多的话，我们提前选个有电梯、好找的出口碰面。','出行','有行李一起走，先对好碰面地点～'],
+   [/商务|参展|会展/,'跑展会或赴约，可以提前看看换乘和找入口要花多久。','商务出行','需要哪一段陪同，提前说一声～'],
+   [/亲子|带娃|带孩子/,'带娃出门可以少排几站，给午睡、吃饭和临时想玩的地方留点时间。','亲子游','想带孩子去哪儿玩，一起商量～'],
+   [/长辈|爸妈|老人/,'带爸妈出门，咱们尽量少换车，沿途找几处能坐下歇脚的地方。','家庭旅行','想陪家人慢慢逛，一起看看路线～'],
+   [/动漫|动画|巡礼/,'挑两三个喜欢的场景，趁着光线好去走一走，也给附近居民留点空间。','动漫巡礼','想看哪部作品里的街景，告诉我呀～'],
+   [/咖啡|喫茶/,'找一家老式喫茶店坐坐，再沿着周边的街巷逛一圈。','咖啡探店','有想喝的咖啡，一起去呀～'],
+   [/美食|探店|小吃|餐厅/,'从最想吃的那家店出发，顺路逛逛附近，给排队也留点时间。','美食探店','想吃什么，咱们一起挑～'],
+   [/旅拍|拍照|摄影/,'想留几张自然的旅行照？可以边逛边拍，喜欢的街景多停一会儿。','旅拍','有喜欢的拍照风格，可以先给我看看～'],
+   [/日语翻译|日文翻译/,'点餐、问路、到店咨询，可以先说说你想问什么。','日语翻译','需要哪方面的日语翻译，提前聊聊～'],
+   [/日语|日文/,'点餐、问路、逛店遇到听不懂的地方，我们可以一起确认。','日语交流','哪儿需要用到日语，跟我说说～'],
+   [/翻译|口译/,'有场重要的见面？可以先说说场合和需要确认的事。','交流','需要怎样的沟通协助，提前聊聊～'],
+   [/交通|换乘|搭车|乘车/,'在哪站换乘、从几号口出来，出发前一起捋一遍。','交通出行','哪段换乘没把握，咱们一起看看～'],
+   [/行程规划|路线规划|行程安排|路线设计/,'先选几站最想去的地方，按片区排一排，再留一点自由活动的时间。','行程规划','想去的地方列好了吗？一起排排路线～'],
+   [/购物|逛店|逛街/,'收藏夹里的店很多？挑两三家最想逛的，串成一条顺路的路线。','逛街','有想逛的店，发我店名就好～'],
+   [/散步|漫步|街区|city\s*walk/i,'从你喜欢的一家店出发，沿着小街慢慢走，累了就找个地方坐坐。','城市散步','想逛哪条街，咱们一起走走～']
   ]
-  const [,hook,detail,topic,invite]=ideas.find(([pattern])=>pattern.test(first))||
-   [null,'有想做的事，想找人同行？','说说你想怎么度过这段时间，我们一起商量怎么安排。','自由行','你或朋友想约的话，微信找我就好～']
-  if(windows?.length>1){
-   const spansYears=windows.some(s=>s.date.slice(0,4)!==date.slice(0,4))
-   const lines=windows.map(s=>(spansYears?s.date:s.date.replace(/^\d{4}年/,'')).replace(/\s+/g,' ')+'  '+s.start+' – '+s.end).join('\n')
-   return {
-    red:[city+'地陪｜最近这些时段可约 ✨',hook+'\n'+detail,
-     '📍 '+city+' · '+kind+'\n🗓️ 可约时间（'+local+'）\n'+lines,intro,
-     '哪天刚好在'+city+'？来聊聊你的计划吧～',
-     '#'+tag+'旅行 #'+tag+'地陪 #'+tag+topic].filter(Boolean).join('\n\n'),
-    moments:[city+' · '+kind+'，这些时段有空（'+local+'）',lines,invite].join('\n')
-   }
-  }
+  const [,opening,topic,invite]=ideas.find(([pattern])=>pattern.test(first))||
+   [null,'想去哪里、喜欢什么节奏，都可以先聊聊。','自由行','想一起去的话，提前说一声～']
+  const multi=windows?.length>1
+  const spansYears=multi&&windows.some(s=>s.date.slice(0,4)!==date.slice(0,4))
+  const lines=multi?windows.map(s=>(spansYears?s.date:s.date.replace(/^\d{4}年/,'')).replace(/\s+/g,' ')+'  '+s.start+' – '+s.end).join('\n'):
+   date.replace(/\s+/g,' ')+'  '+start+' – '+end
+  const title=city+'地陪｜'+(multi?'近期':shortDate.split(' ')[0])+'可约'
+  const intro=[name?'我是'+name:'',about].filter(Boolean).join('\n')
+  const details=['📍 可以陪你做的事\n'+kind,quote?'💰 '+quote:'',terms?'预约说明｜'+terms:''].filter(Boolean).join('\n')
+  const when=multi?city+'这几天有空（'+local+'）\n'+lines:shortDate+' 我在'+city+'有空，'+start+' – '+end+'（'+local+'）。'
   return {
-   red:[`${city}地陪｜${shortDate.split(' ')[0]}可约 ✨`,hook+'\n'+detail,
-    `📍 ${city} · ${kind}\n🗓️ ${date}\n🕰️ ${slot}`,intro,
-    '这天刚好在'+city+'的话，来聊聊你的计划吧～',
-    `#${tag}旅行 #${tag}地陪 #${tag}${topic}`].filter(Boolean).join('\n\n'),
-   moments:[`${shortDate} 我在${city}有空，${slot}。`,`可以约${kind}。${invite}`].join('\n')
+   red:[title,opening,intro?'关于我'+(name?'｜':'\n')+intro:'',details,'🗓 可约时间（'+local+'）\n'+lines,
+    '#'+tag+'旅行 #'+tag+'地陪 #'+tag+topic].filter(Boolean).join('\n\n'),
+   moments:[when,'可以约'+kind+'。'+invite,quote,terms].filter(Boolean).join('\n')
   }
  }
  return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,workDefaults,checkDefaults,tripDraft,favoriteKey,categories,placeTags}

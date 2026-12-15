@@ -367,6 +367,8 @@ img.preview-img{-webkit-touch-callout:default;user-select:auto}
 .picture-tools .meta{text-align:center;margin-bottom:10px}
 .picture-tools button{padding-inline:8px}
 .poster-shelf .meta{margin-top:12px}
+.picture-tools.picture-ios{display:flex;flex-direction:column-reverse}
+.picture-ios .meta{margin:8px 0 12px;text-wrap:balance}
 .caption-note{font-size:.94rem;color:var(--text);line-height:1.6;margin:16px 0 10px}
 .caption-pick .secondary{padding:10px 7px}
 .caption-pick [aria-pressed=true]{color:#fff;background:var(--green)}

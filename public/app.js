@@ -454,13 +454,18 @@ function releasePreview(){
  previewUrl=''
 }
 function pictureControls(){
- return `<div class="picture-tools">
+ const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+ const download=btn('savePng',apple?'下载文件':'下载 PNG',apple?'plain':'primary','download','disabled')
+ const share=btn('sharePng',apple?'存到相册':'系统分享',apple?'primary':'secondary','share','hidden')
+ return `<div class="picture-tools${apple?' picture-ios':''}">
   <p class="meta" role="status">正在生成图片…</p>
-  <div class="pair">${btn('savePng','下载 PNG','primary','download','disabled')}${btn('sharePng','系统分享','secondary','share','hidden')}</div>
+  <div class="pair">${apple?share+download:download+share}</div>
  </div>`
 }
 function presentPicture(canvas,filename,feature){
  const controls=sheet.querySelector('.picture-tools')
+ const apple=controls.classList.contains('picture-ios')
+ if(apple)canvas.before(controls)
  const hint=controls.querySelector('.meta')
  const download=controls.querySelector('[data-do=savePng]')
  const share=controls.querySelector('[data-do=sharePng]')
@@ -472,22 +477,32 @@ function presentPicture(canvas,filename,feature){
   preview.alt=canvas.getAttribute('aria-label')
   preview.src=previewUrl=URL.createObjectURL(blob)
   canvas.replaceWith(preview)
-  hint.textContent='长按上图，选择「保存图片」或「下载图片」。'
+  hint.textContent=apple?'长按下图保存到「照片」，也可以下载 PNG 文件。':'长按上图，选择「保存图片」或「下载图片」。'
   recordUse(feature)
   download.disabled=false
   download.onclick=()=>{
    const link=document.createElement('a')
    link.href=preview.src;link.download=filename
    controls.append(link);link.click();link.remove()
-   hint.textContent='可在「下载内容」中查找 PNG。想存进相册，也可以长按上图。'
+   hint.textContent=apple?'可在「文件」中查找 PNG。想存到相册，也可以长按下图。':'可在「下载内容」中查找 PNG。想存进相册，也可以长按上图。'
   }
   if(!navigator.canShare||!navigator.share||typeof File!=='function')return
-  const files=[new File([blob],filename,{type:'image/png'})]
-  try{if(!navigator.canShare({files}))return}catch{return}
+  // 预先准备好单张 PNG。点击时立即调起系统菜单，不附带网址、标题或配文。
+  let files
+  try{
+   files=[new File([blob],filename,{type:'image/png'})]
+   if(!navigator.canShare({files}))return
+  }catch{return}
+  const guide=apple?'在共享菜单选「存储图像」，也可以长按下图。':hint.textContent
+  hint.textContent=guide
   share.hidden=false
   share.onclick=async()=>{
+   if(share.disabled)return
+   share.disabled=true
+   hint.textContent=guide
    try{await navigator.share({files})}
-   catch(error){if(error.name!=='AbortError')hint.textContent='当前浏览器无法分享图片，请长按图片保存或下载 PNG。'}
+   catch(error){if(error?.name!=='AbortError')hint.textContent='当前浏览器无法分享图片，请长按图片保存或下载 PNG。'}
+   finally{share.disabled=false}
   }
  },'image/png')
 }
@@ -557,6 +572,8 @@ function safety(t){
 }
 
 function plan(){
+ const {quote,terms}=publicOffer(db.profile.offer||{})
+ const offer=[db.profile.offer?.kind,quote,terms].filter(Boolean).join('\n')
  const start=dayKey(when(day,-((when(day).getUTCDay()+6)%7)))
  const days=Array.from({length:7},(_,i)=>dayKey(when(start,i)))
  const schedule=events(day)
@@ -578,7 +595,7 @@ function plan(){
  <div class="layout"><div class="stack"><section class="card"><div class="row"><h2>${dayLabel(day)}</h2>${btn('today','回到今天','text')}</div> ${lines||(guestPast?`<div class="tip past-day"><span>登录后可回看以前的安排。</span>${guestGuard('trips')}</div>`:'<p class="tip">这天空着。可以接单，也可以好好休息。</p>')}
  <div class="pair plan-share">${btn('available','生成可约卡','secondary','cal')}${btn('replyStart','回复档期','secondary','chat')}</div></section></div>
  <div class="stack"><section class="card"><h2>${icon('leaf')}这周的节奏</h2><div class="strong">${weekly.length} 次陪同 · ${Math.floor(length/60)} 小时${length%60?length%60+' 分钟':''}</div><p class="sub calm">绿色圆点是行程，金色圆点是私人安排。生成可约卡时，只会显示你选的空闲时段。</p></section>
- <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p><div class="actionbar">${btn('defaults','收费与接单时间','text','tune')}${btn('favorites','收藏地点','text','pin')}</div></section></div></div>`
+ <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'关于我'}</h3><p class="sub calm">${escapeText(db.profile.about)||'写写你的经历、常住城市和性格，制卡时可以选用。'}</p>${offer?`<p class="tip profile-offer">${escapeText(offer)}</p>`:''}<div class="actionbar">${btn('defaults','收费与接单时间','text','tune')}${btn('favorites','收藏地点','text','pin')}</div></section></div></div>`
 }
 
 
@@ -1085,11 +1102,12 @@ function wireServices(node,error,mode='poster'){
  update()
 }
 function profileFields({name,about}){
- return field('公开昵称','name',name,'text','maxlength="14"')+`<div class="intro-fields">
-  <div class="row"><label for="profileAbout">自我介绍和兴趣爱好</label>
+ return field('公开昵称','name',name,'text',`maxlength="${Math.max(14,name?.length||0)}" placeholder="不填也可以"`)+`<div class="intro-fields">
+  <div class="row"><label for="profileAbout">关于我</label>
    <button type="button" class="text" id="undoIntro" hidden>恢复原文</button></div>
-  <textarea id="profileAbout" name="about" rows="4" maxlength="86" placeholder="你是什么性格？休息时喜欢做什么？">${escapeText(about)}</textarea>
-  ${cardChoices('about','选一段像你的介绍，可修改','更多模板',CardOptions.matchedIntro(about))}
+  <textarea id="profileAbout" name="about" rows="3" maxlength="${Math.max(86,about?.length||0)}" placeholder="例如，女，在东京读大二，在日 3 年。ENFJ，喜欢拍照，性格随和。">${escapeText(about)}</textarea>
+  ${cardChoices('about','选个例子，按真实情况改','更多模板',CardOptions.matchedIntro(about))}
+  <p class="meta">身份、在日年数、熟悉的街区和性格都可以写。只写愿意公开的部分。</p>
  </div>`
 }
 function wireProfile(node,original){
@@ -1109,6 +1127,44 @@ function wireProfile(node,original){
  update()
  return ()=>original
 }
+function publicOffer(options){
+ return CardOptions.offerText(db.defaults,options,amount=>money(amount,{region:db.region}),durationLabel)
+}
+function offerFields(options){
+ const price=publicOffer({showPrice:true}).quote
+ const minimum=publicOffer({showMinimum:true}).quote
+ return `<section class="card-offer">
+  <div class="row"><strong>收费和预约要求</strong><button type="button" class="text" id="offerPrefs">${price?'修改常用报价':'设置常用报价'}</button></div>
+  ${price?`<label class="check"><input type="checkbox" name="showPrice" ${options.showPrice?'checked':''}>公开报价 · ${escapeText(price)}</label>`:'<p class="meta">还没设置常用报价，可以先不写价格。</p>'}
+  <label class="check"><input type="checkbox" name="showMinimum" ${options.showMinimum?'checked':''}>注明 ${escapeText(minimum)}</label>
+  <label>预约说明（可选）<textarea name="terms" maxlength="80" rows="2" placeholder="例如，提前一天约，最多 3 人。交通和门票另计。">${escapeText(options.terms)}</textarea></label>
+  <p class="meta">勾选项和预约说明会出现在可约卡与两种配文里。不会带入定金或客人账单。</p>
+ </section>`
+}
+function profileEditor(previous){
+ const info=previous||{...db.profile,...db.profile.offer}
+ form('我的信息',profileFields(info)+serviceFields(info.kind||'','profile')+offerFields(info)+
+  '<p class="meta">昵称也用于碰面信息。这里保存的内容，下次制卡时可以再改。</p>','保存介绍',data=>{
+   const kind=CardOptions.parts(data.kind).join(' · ')
+   if(kind.length>CardOptions.limit)return '服务名称较长，精简一下再保存吧。'
+   const offer={}
+   if(kind)offer.kind=kind
+   if(data.terms)offer.terms=data.terms
+   if(data.showPrice)offer.showPrice=true
+   if(data.showMinimum)offer.showMinimum=true
+   db.profile={name:data.name,about:data.about}
+   if(Object.keys(offer).length)db.profile.offer=offer
+   changed(data.name||data.about||db.profile.offer?'公开信息已更新':'已清空公开信息')
+ })
+ const node=sheet.querySelector('form')
+ node.classList.add('profile-form')
+ const original=wireProfile(node,previous?.originalIntro)
+ wireServices(node,node.querySelector('.err'),'profile')
+ get('#offerPrefs').onclick=()=>{
+  const draft={...Object.fromEntries(new FormData(node)),originalIntro:original()}
+  defaultsEditor(()=>profileEditor(draft),false,true)
+ }
+}
 const availabilityEntries=()=>[...db.trips,...db.blocks].filter(row=>!isDemo(row.id))
 function availability(previous,mode='poster'){
  const reply=mode==='reply'
@@ -1125,11 +1181,12 @@ function availability(previous,mode='poster'){
  let options=[]
  const periods=[['recent','未来 7 天'],['next','下周'],['custom','自选日期']]
  const offer=quote?`<label class="check reply-rate"><input type="checkbox" name="rate" ${previous?.rate===false?'':'checked'}>附上报价 · ${escapeText(quote)}</label>`:'<p class="meta">尚未设置常用报价，可以在回复里直接补充。</p>'
- const service=reply?'':serviceFields(previous?.kind??'城市散步 · 购物陪同')+
+ const service=reply?'':serviceFields(previous?.kind??profile.offer?.kind??'城市散步 · 购物陪同')+
  `<div class="public-info"><label class="check"><input name="include" type="checkbox" ${include?'checked':''}>在卡片和小红书配文中介绍我</label>
  <p class="meta" id="introHint" ${include?'hidden':''}>勾选后可以套用介绍模板，也可以自己写。</p>
  <details class="optional" ${include?'':'hidden'}><summary>关于我 · ${escapeText(info.name)||'填写公开信息'}</summary>
- <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`
+ <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`+
+ offerFields(previous||profile.offer||{})
  form(reply?'回复客人档期':'挑选可约时段',`
  <div class="slot-picker">
   <div class="row"><strong>${escapeText(region.city)} · ${local}</strong><button type="button" class="text" id="slotPrefs">${icon('tune',16)}常用设置</button></div>
@@ -1143,6 +1200,8 @@ function availability(previous,mode='poster'){
   if(!reply){
    const services=CardOptions.parts(data.kind)
    if(!services.length)return '请选择或填写想提供的服务。'
+   const warning=CardOptions.checkPublic({城市:region.city,服务:data.kind,公开昵称:data.include&&data.name,关于我:data.include&&data.about,预约说明:data.terms})
+   if(warning)return warning
    data.kind=services.join(' · ')
    if(data.kind.length>CardOptions.limit)return '服务名称较长，精简一下再生成吧。'
   }
@@ -1235,10 +1294,11 @@ function availability(previous,mode='poster'){
   period=button.dataset.period
   renderSlots(picked)
  }
- function editHours(){
+ function editHours(pricing=false){
   const current={...Object.fromEntries(new FormData(node)),period,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
-  defaultsEditor(()=>availability(current,mode))
+  defaultsEditor(()=>availability(current,mode),false,pricing===true)
  }
+ if(!reply)get('#offerPrefs').onclick=()=>editHours(true)
  get('#slotPrefs').onclick=editHours
  renderSlots(previous?.slots||[])
 }
@@ -1272,10 +1332,11 @@ function poster(data){
  const {date,start,end}=windows[0]
  const {city,zone}=db.region
  const {name='',about=''}=data.include?data:{}
- const text=Book.captions({city,zone,name,about,kind:data.kind,windows})
+ const {quote,terms}=publicOffer(data)
+ const text=Book.captions({city,zone,name,about,kind:data.kind,windows,quote,terms})
  const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
  modal('我的可约卡',`<div class="poster-shelf">
- <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,local,...windows.map(s=>s.date+' '+s.start+' – '+s.end),name,about].filter(Boolean).join(' '))}"></canvas>
+ <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,local,...windows.map(s=>s.date+' '+s.start+' – '+s.end),name,about,quote,terms].filter(Boolean).join(' '))}"></canvas>
  ${pictureControls()}
  <div class="row caption-note"><strong>配文可编辑</strong>${btn('editPoster','修改卡片','text','edit')}</div>
  <div class="pair caption-pick">${btn('captionRed','小红书配文','secondary','edit')}${btn('captionFriends','朋友圈配文','secondary','chat')}</div>
@@ -1291,17 +1352,25 @@ function poster(data){
   current=which
   editor.value=drafts[which]
   editor.rows=which==='red'?8:4
-  get('#captionBox .err').textContent=''
+  checkDraft()
   get('[data-do=captionRed]').setAttribute('aria-pressed',String(which==='red'))
   get('[data-do=captionFriends]').setAttribute('aria-pressed',String(which==='moments'))
   if(switching)get('#captionBox').scrollIntoView({block:'nearest'})
  }
+ const feedback=get('#captionBox .err')
+ function checkDraft(){
+  const risk=CardOptions.contactRisk(editor.value)
+  feedback.textContent=risk?'配文中可能有'+risk+'。'+(current==='red'?'请修改后再复制到小红书。':'发布前请确认是否保留。'):''
+  return !!risk&&current==='red'
+ }
+ editor.oninput=checkDraft
  choose('red')
  get('[data-do=editPoster]').onclick=()=>availability(data)
  get('[data-do=captionRed]').onclick=()=>choose('red')
  get('[data-do=captionFriends]').onclick=()=>choose('moments')
- const feedback=get('#captionBox .err')
- get('[data-do=copyDraft]').onclick=()=>copyAvailability(editor,feedback,data.slots)
+ get('[data-do=copyDraft]').onclick=()=>{
+  if(!checkDraft())copyAvailability(editor,feedback,data.slots)
+ }
  const tools=sheet.querySelector('.picture-tools')
  tools.addEventListener('click',event=>{
   if(!event.target.closest('button'))return
@@ -1310,10 +1379,17 @@ function poster(data){
  },true)
  function draw(){
   if(!canvas.isConnected)return
-  const intro=about||'告诉我你想去的地方，我们一起商量怎么走。'
   const measure=text=>ctx.measureText(text).width
   ctx.font='40px sans-serif'
-  const lines=intro.split(/\s*\n\s*/).flatMap(text=>CardOptions.wrap(text,936,measure))
+  const sections=[]
+  function section(label,heading,body){
+   const lines=body?body.split(/\s*\n\s*/).flatMap(text=>CardOptions.wrap(text,936,measure)):[]
+   sections.push({label,heading,lines,height:72+(lines.length?14+lines.length*54:0)})
+  }
+  if(name||about)section('关于我',name,about)
+  if(quote||terms)section(quote?'报价与要求':'预约说明',quote,terms)
+  if(!sections.length)section('出发前','这次想去哪里？','告诉我想去的地方，一起商量怎么走。')
+  const detailsHeight=sections.reduce((sum,s)=>sum+s.height,0)+(sections.length-1)*32
   ctx.font='bold 54px serif'
   const titles=CardOptions.titleLines(data.kind,944,measure)
   const size=Math.min(titles.length>1?64:76,Math.floor(54*944/Math.max(...titles.map(measure))))
@@ -1321,9 +1397,10 @@ function poster(data){
   // 多时段优先缩短插画，保留时间与介绍的字号。旧备份介绍特别长时延展画布。
   const n=windows.length,step=n>10?56:n>7?62:n>4?70:88
   const panel=Math.max(244,44+n*step)
-  const imageH=Math.max(196,Math.min(462,1440-474-panel-lines.length*54-extra))
-  const top=imageH+256+extra,profileTop=top+panel+68
-  canvas.height=Math.max(1440,profileTop+150+lines.length*54)
+  const base=238+extra+panel+48+detailsHeight+64
+  const imageH=Math.max(180,Math.min(492,1440-base))
+  const top=imageH+238+extra
+  canvas.height=Math.max(1440,base+imageH)
   ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,canvas.height)
   if(image.naturalWidth){
    const scale=Math.max(1080/image.naturalWidth,imageH/image.naturalHeight)
@@ -1354,15 +1431,16 @@ function poster(data){
     ctx.textAlign='left'
    })
   }
-  if(name||about){
-   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,profileTop,184,74,37);ctx.fill()
-   ctx.fillStyle='#825223';ctx.font='600 38px sans-serif';ctx.fillText('关于我',102,profileTop+50)
-   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText(name,282,profileTop+54,730)
-  }else{
-   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText('想怎么逛？来聊聊吧。',72,profileTop+54)
+  let y=top+panel+48
+  for(const {label,heading,lines,height} of sections){
+   const width=label.length*36+58
+   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,y,width,72,36);ctx.fill()
+   ctx.fillStyle='#825223';ctx.font='600 36px sans-serif';ctx.fillText(label,97,y+49)
+   ctx.fillStyle='#183c33';ctx.font='bold 44px sans-serif';ctx.fillText(heading,94+width,y+51,910-width)
+   ctx.font='40px sans-serif';ctx.fillStyle='#48655b'
+   lines.forEach((line,i)=>ctx.fillText(line,72,y+126+i*54,936))
+   y+=height+32
   }
-  ctx.font='40px sans-serif';ctx.fillStyle='#48655b'
-  lines.forEach((line,i)=>ctx.fillText(line,72,profileTop+146+i*54,936))
   presentPicture(canvas,city+'可约-'+data.slots[0].date+'.png','poster')
  }
  image.onload=draw;image.onerror=draw;image.src=zone==='Asia/Tokyo'?'ginza.webp':'walk.webp'
@@ -1511,9 +1589,7 @@ async function action(command){
  }
  if(key==='parse'){parseChat();return}
  if(key==='available'){availability();return}
- if(key==='profile'){form('我的信息','<p class="tip">公开昵称会用于碰面信息。制作可约卡时可以临时改写或隐藏这份介绍。</p>'+profileFields(db.profile),'保存介绍',data=>{
-    db.profile={name:data.name,about:data.about};changed(data.name||data.about?'公开信息已更新':'已清空公开信息')
- });wireProfile(sheet.querySelector('form'));return}
+ if(key==='profile'){profileEditor();return}
  if(key==='entry'||key==='expense'||key==='own'){expenseEditor(t,key==='entry'?t.expenses[i].own:key==='own',i);return}
  if(key==='removeExpense'){confirmAction('移除这笔记录？','收支会随之重新计算。','确认移除',()=>{t.expenses.splice(i,1);changed('明细已更新',false,'bill')});return}
  if(key==='paid'){form('记录已收款',`<p class="tip">只填普通收款的累计金额。单独登记的定金、已抵扣的定金都不用再填。</p>`+amountField('累计收款，不含定金','paid',t.paid),'保存',data=>{t.paid=Number(data.paid);changed('已收金额已更新',false,'bill')});return}

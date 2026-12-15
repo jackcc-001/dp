@@ -259,12 +259,12 @@ test('每项常用服务在小红书有对应场景和话题，朋友圈有简�
   ['商务陪同','商务出行','展会','哪一段陪同'],
   ['接送陪同','出行','行李','碰面'],
   ['翻译陪同','交流','场合','沟通协助'],
-  ['陪诊','生活','医院','微信聊时间']
+  ['陪诊','生活','医院','先聊时间']
  ]){
   const {red,moments}=Book.captions({...base,kind})
   assert.ok(red.includes(feature)&&red.includes('#大阪'+topic),kind)
   assert.ok(moments.split('\n')[1].endsWith('～')&&moments.split('。').at(-1).includes(invitation),kind)
-  assert.match(moments,/微信/)
+  assert.doesNotMatch(red+moments,/微信|二维码|扫码|https?:\/\/|www\./i)
   assert.doesNotMatch(moments,/#/)
   for(const text of [red,moments]){
    assert.ok(text.includes(kind))

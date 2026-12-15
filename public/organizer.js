@@ -19,7 +19,7 @@ function workSettings(data,terms,hours,deposit){
  const price=billing==='fixed'&&!terms.pricePending?terms.price:null
  return Book.checkDefaults({...hours,billing,currency:data.currency,hourlyRate,price,deposit,plan:data.depositPlan},data.currency)
 }
-function defaultsEditor(callback,cityFirst=false){
+function defaultsEditor(callback,cityFirst=false,pricingFirst=false){
  const current=db,settings=db.defaults
  let saved=false
  const minutes=(title,key,max)=>field(title,key,settings[key],'number',`required step="1" min="${key==='minMinutes'?1:0}" max="${max}" inputmode="numeric"`)
@@ -32,7 +32,7 @@ function defaultsEditor(callback,cityFirst=false){
  <div class="two">${minutes('最短时长（分钟）','minMinutes',1439)}${minutes('前后预留（分钟）','buffer',360)}</div>
  <p class="meta">推荐空档时会给已有安排留出路程。可以在制卡或回复前再挑选。</p></section>`
  // 从档期选择器进入时先显示时间，其他入口沿用原顺序。
- const sections=callback
+ const sections=callback&&!pricingFirst
   ? `${hoursSection}${city}<details class="optional"><summary>收费和定金</summary><div class="fields">${fees}</div></details>`
   : `${city}<section class="fields"><h3>收费和定金</h3>${fees}</section>${hoursSection}`
  form('常用设置',`<p class="sub">只用于新安排、可约卡和档期回复，不改动原有行程。</p>${sections}`,'保存设置',data=>{

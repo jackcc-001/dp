@@ -39,6 +39,16 @@
 .public-info .fields,.card-chips,.intro-fields textarea{scroll-margin-bottom:76px}
 .public-info .fields{padding-top:4px}
 .service-fields label{font-weight:400}
+.card-offer{display:grid;border-top:1px solid var(--edge);padding-top:6px;gap:7px;min-width:0}
+.card-offer .row{font-size:.9rem;color:#365247}
+.card-offer .row button{font-size:.81rem}
+.card-offer .check{min-height:34px;font-size:.9rem}
+.card-offer .check input{flex:none}
+.card-offer textarea,.profile-form textarea{scroll-margin-bottom:78px}
+.profile-form>.fields{gap:12px}
+.profile-form>.pair{position:sticky;bottom:0;background:var(--paper);padding:8px 0;margin-top:6px}
+.profile-form .err{scroll-margin-bottom:70px}
+.profile-offer{white-space:pre-wrap;line-height:1.7;margin-top:8px}
 @media(max-width:360px){
  .card-chips button{font-size:.8rem;gap:2px}
  .slot-toolbar{gap:4px 6px}

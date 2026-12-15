@@ -11,6 +11,7 @@ let account='',revision=0,syncError='',dirty=false,saving=false
 let storageOk=true,guestError=false,guestConflict=false,guestSnapshot=null,db
 const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
 const placeStorageKey='tokyo-techo-3'
+const cardProfileKey='tokyo-techo-card-profile'
 const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
@@ -72,11 +73,42 @@ function guestRaw(legacy=false){
  if(legacy)return current===null&&detailed===null?null:localStorage.getItem(legacyStorageKey)
  return detailed??current??localStorage.getItem(legacyStorageKey)
 }
+// 可约卡的服务与展示偏好只跟随当前访客手帖。旧页面继续读写原键，
+// 不覆盖它不认识的字段，也不必复制一份引用同一批本机照片的手帖。
+function guestState(){
+ return {raw:guestRaw(),offer:localStorage.getItem(cardProfileKey)}
+}
+function guestUnchanged(){
+ const current=guestState()
+ return current.raw===guestSnapshot.raw&&current.offer===guestSnapshot.offer
+}
+function guestData({raw,offer}){
+ const data=raw===null?initial():JSON.parse(raw)
+ if(offer!==null)data.profile.offer=JSON.parse(offer)
+ return data
+}
+function writeGuest(){
+ const {offer,...profile}=db.profile
+ const next={raw:JSON.stringify({...db,profile}),offer:offer?JSON.stringify(offer):null}
+ const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
+ const key=hasDetails?placeStorageKey:storageKey
+ const writeOffer=value=>value===null?localStorage.removeItem(cardProfileKey):localStorage.setItem(cardProfileKey,value)
+ const changedOffer=next.offer!==guestSnapshot.offer
+ if(changedOffer)writeOffer(next.offer)
+ try{
+  if(localStorage.getItem(key)!==next.raw)localStorage.setItem(key,next.raw)
+ }catch(error){
+  // 手帖可能触及容量限制，恢复原设置，避免只保存了这次修改的一半。
+  if(changedOffer)writeOffer(guestSnapshot.offer)
+  throw error
+ }
+ guestSnapshot=next
+}
 function guestBook(){
  guestConflict=false
  try{
-  guestSnapshot=guestRaw()
-  const data=guestSnapshot===null?initial():Book.read(JSON.parse(guestSnapshot))
+  guestSnapshot=guestState()
+  const data=Book.read(guestData(guestSnapshot))
   guestError=false
   storageOk=true
   return data
@@ -135,13 +167,9 @@ function save(...features){
   storageOk=false
   try{
    if(!guestError&&!guestConflict){
-    const next=JSON.stringify(db)
-    if(guestRaw()!==guestSnapshot)guestConflict=true
+    if(!guestUnchanged())guestConflict=true
     else{
-     // V3.4 的读写会丢弃收藏详情。用到详情后才分开保存，两份旧手帖都可单独核对。
-     const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
-     localStorage.setItem(hasDetails?placeStorageKey:storageKey,next)
-     guestSnapshot=next
+     writeGuest()
      storageOk=true
      dirty=false
      if(features.length)recordUse(features.find(Boolean))
@@ -164,7 +192,7 @@ async function flush(){
   while(dirty){
    dirty=false
    const features=[...pendingFeatures]
-   const response=await api('book',{account,revision,book:db,placeDetails:1})
+   const response=await api('book',{account,revision,book:db,placeDetails:1,cardProfile:1})
    revision=response.revision
    for(const feature of features){
     pendingFeatures.delete(feature)
@@ -190,7 +218,7 @@ window.addEventListener('pageshow',async event=>{
  try{
   const session=await api('session')
   if(sessionChanged||db!==priorBook||revision!==priorRevision||guestSnapshot!==priorGuest)return
-  if((session.account||'')===account&&(account?session.revision===revision:guestRaw()===guestSnapshot))return
+  if((session.account||'')===account&&(account?session.revision===revision:guestUnchanged()))return
   if(!saving&&!dirty&&!syncError&&(account||storageOk)&&!sheet.open&&!feedbackDraft.message.trim())useSession(session)
  }catch{} // 离线时保留当前页面
 })
@@ -258,7 +286,7 @@ function accountMenu(){
  ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
  <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">城市、收费和接单时间</p></div>${btn('defaults','常用设置','secondary','tune')}</div>
  <div class="row"><div><h3>收藏地点</h3><p class="sub">${db.favorites.length?'已收藏 '+db.favorites.length+' 个地点':'常去的店和休息点'}</p></div>${btn('favorites','我的收藏','secondary','heart')}</div>
- <div class="row"><div><h3>我的信息</h3><p class="sub">${escapeText(db.profile.name)||'可约卡上的公开介绍'}</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
+ <div class="row"><div><h3>我的信息</h3><p class="sub">关于我、服务和预约要求</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
  ${HomeScreen.available()?btn('install','添加到手机桌面','secondary','phone'):''}
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
  ${db.favorites.some(place=>place.details?.photoId)?'<p class="meta">JSON 备份含收藏文字和标签，不含照片。需要保留照片时请在收藏里单独保存。</p>':''}
@@ -314,10 +342,10 @@ function importBook(raw,includeDemo){
    incoming.trips=incoming.trips.filter(t=>!demoId(t.id))
    incoming.blocks=incoming.blocks.filter(b=>!demoId(b.id))
    if(!incoming.trips.some(t=>t.id===incoming.id))incoming.id=incoming.trips[0]?.id||''
-   if(incoming.profile.name==='小葵'&&['喜欢散步和拍照，愿意陪你慢慢逛，找些有意思的小店。','在东京读书，喜欢逛文具店、散步和拍照。可以陪你逛街，帮忙用日语沟通。'].includes(incoming.profile.about))incoming.profile={name:'',about:''}
-   if(!incoming.trips.length&&!incoming.blocks.length&&!incoming.profile.name&&!incoming.favorites.length&&!incoming.profile.about&&untouchedSettings(incoming)){dataError('排除示例后没有其余记录。');return}
+   if(incoming.profile.name==='小葵'&&['喜欢散步和拍照，愿意陪你慢慢逛，找些有意思的小店。','在东京读书，喜欢逛文具店、散步和拍照。可以陪你逛街，帮忙用日语沟通。'].includes(incoming.profile.about))incoming.profile={...incoming.profile,name:'',about:''}
+   if(emptyBook(incoming)){dataError('排除示例后没有其余记录。');return}
   }
-  const pristine=!db.trips.length&&!db.blocks.length&&!db.favorites.length&&!db.profile.name&&!db.profile.about&&untouchedSettings(db)
+  const pristine=emptyBook(db)
   const used=new Set([...db.trips,...db.blocks,...db.favorites].map(entry=>entry.id))
   const existing=new Set(db.favorites.map(Book.favoriteKey))
   const favorites=incoming.favorites.filter(item=>!used.has(item.id)&&!existing.has(Book.favoriteKey(item)))
@@ -326,14 +354,15 @@ function importBook(raw,includeDemo){
   if(!pristine&&!trips.length&&!blocks.length&&!favorites.length)throw Error('没有新的行程、私人安排或收藏可导入，已有资料和设置会保留。')
   if([db.trips.length+trips.length,db.blocks.length+blocks.length,db.favorites.length+favorites.length].some(n=>n>10000))throw Error('导入后记录超过上限，请先整理备份。')
   const destination=page==='trips'||page==='bills'?page:''
-  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${hasPhotos?'照片留在原账号或原浏览器，不随导入迁移。':''}${pristine?'常用设置和个人介绍会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${hasPhotos?'照片留在原账号或原浏览器，不随导入迁移。':''}${pristine?'常用设置和可约卡资料会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
    if(pristine)db=incoming
    else{db.trips.push(...trips);db.blocks.push(...blocks);db.favorites.push(...favorites);if(trips.length)db.id=trips[0].id}
    page=destination||startPage();day=trip()?.date||today();changed('已导入，请核对档期与费用',true)
   })
  }catch(err){dataError(/^(没有新的|导入后记录)/.test(err.message)?err.message:'无法读取文件，请选择有效的手帖 JSON 备份。')}
 }
-function untouchedSettings(book){
+function emptyBook(book){
+ if(book.trips.length||book.blocks.length||book.favorites.length||book.profile.name||book.profile.about||book.profile.offer)return false
  const fresh=Book.blank()
  return [book.region,book.defaults].every((values,i)=>Object.entries(i?fresh.defaults:fresh.region).every(([key,value])=>values[key]===value))
 }
@@ -363,7 +392,8 @@ async function accountAction(key){
   try{
    const raw=guestRaw(key.startsWith('previous')?'previous':key!=='move')
    if(raw===null){dataError('未找到这份访客记录，请重新打开数据管理。');return}
-   if(!key.endsWith('Backup'))importBook(raw)
+   if(key==='move')importBook(JSON.stringify(guestData({raw,offer:localStorage.getItem(cardProfileKey)})))
+   else if(!key.endsWith('Backup'))importBook(raw)
    else{
     const old=Book.read(JSON.parse(raw))
     if(!account&&[...old.trips,...old.blocks].some(t=>Book.isPast(t))){signInForHistory();return}

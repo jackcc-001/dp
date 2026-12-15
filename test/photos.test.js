@@ -142,6 +142,33 @@ test('收藏照片按账号隔离，旧库升级、重跑及多设备交替保�
     assert.deepEqual(await query('SELECT photo_id FROM favorite_photos'),[])
     assert.deepEqual((await session()).book,original)
   })
+  await t.test('V3.3 至 V3.5.0 旧页改介绍时保留可约卡服务、预约要求和照片，新页可清空设置',async()=>{
+    const offer={kind:'城市散步 · 日语翻译',terms:'提前一天确认',showPrice:true,showMinimum:true}
+    const full={...change.book,profile:{name:'昵称',about:'自我介绍',offer}}
+    const modern={account,placeDetails:1,cardProfile:1,revision:revision+5,book:full}
+    await request(endpoint,upload,mobile)
+    await request('/api/book',modern,mobile)
+    assert.deepEqual(await request('/api/book',modern,mobile),{revision:revision+6})
+    assert.deepEqual((await session()).book,full)
+    const legacy={...change,revision:revision+6,book:{...change.book,profile:{name:'昵称 2',about:'换了介绍'}}}
+    await request('/api/book',legacy,other,409)
+    await request('/api/book',legacy,tablet)
+    assert.deepEqual(await request('/api/book',legacy,tablet),{revision:revision+7})
+    await request('/api/book',{...legacy,book:original},tablet,409)
+    assert.deepEqual((await session()).book.profile,{...legacy.book.profile,offer})
+    const edited={...original,profile:{name:'昵称 3',about:'V3.4'}}
+    await request('/api/book',{account,revision:revision+7,book:edited},tablet)
+    assert.deepEqual((await session()).book,{...full,profile:{...edited.profile,offer}})
+    const {defaults,favorites,...oldest}=edited
+    oldest.profile={name:'',about:''}
+    await request('/api/book',{account,revision:revision+8,book:oldest},tablet)
+    assert.deepEqual((await session()).book,{...full,profile:{...oldest.profile,offer}})
+    assert.deepEqual(await request(read,null,tablet),{image})
+    await request('/api/book',{...modern,revision:revision+9,book:{...full,profile:{...oldest.profile,offer:{showPrice:'yes'}}}},mobile,400)
+    await request('/api/book',{...modern,revision:revision+9,book:original},mobile)
+    assert.deepEqual((await session()).book,original)
+    assert.deepEqual((await request('/api/session',null,other)).book,original)
+  })
   await t.test('数据库限制同一账号上传量，预留换图空间，删除旧收藏释放配额',async()=>{
     const keys=Array.from({length:105},newId)
     await query(`INSERT INTO favorite_photos(user_id,photo_id,slot,image)

@@ -68,8 +68,10 @@ test('服务标签与自我介绍分开，改名不覆盖原有的手写服务�
  assert.deepEqual(Book.read(JSON.parse(JSON.stringify(old))).profile,old.profile)
 })
 
-test('12 种性格和爱好模板独立匹配，手改后保留原有个人信息格式',()=>{
+test('12 种关于我示例涵盖学生、工作和定居，手改后保留原有个人信息格式',()=>{
  assert.equal(styles.length,12)
+ assert.match(intros.在读本科,/女生.*东京.*大二.*3 年.*ENFJ.*拍照.*随和/)
+ assert.ok(intros.在日工作&&intros.长期定居)
  for(const style of styles){
   const text=intros[style]
   assert.ok(text.length>0&&text.length<=86)

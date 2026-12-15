@@ -3,19 +3,20 @@
 const CardOptions=(()=>{
  const services=['城市散步','购物陪同','拍照陪同','美食探店','亲子出游','长辈陪同',
   '动漫巡礼','日语翻译','机场接站','陪诊就医','行程规划','租房看房']
+ // 全部是主动选择的写法示例。身份、年数、性别等不根据账号或城市猜测。
  const intros={
-  慢热随和:'我有点慢热，熟了以后话就多了。平时喜欢听播客、逛旧书店，和人相处最喜欢的状态是聊得来，也能安静地待着。',
-  开朗健谈:'我很爱聊天，尤其爱听大家讲家乡的事。最近在学做各地的家常菜，拿手菜还在练习中。',
-  细心有序:'我喜欢列清单，也喜欢记手帐。一张车票、一枚印章，就能让我想起旅行里的一整天。',
-  自在随性:'我很容易被小事逗开心。赶上一场好看的晚霞，或在陌生的街角听到喜欢的歌，都会觉得今天出门真值。',
-  喜欢摄影:'我的相册里有很多街角、车窗和树影。最喜欢抓拍人笑起来、风刚好吹过来的那一瞬间。',
-  喜欢猫狗:'我是那种遇到小狗会忍不住回头看的人。手机里存了不少邻居家猫咪的照片，还偷偷给它们起了名字。',
-  书影音迷:'休息日常泡在书店和电影院。看完喜欢的电影，我会把片尾曲加进歌单，回家路上再听一遍。',
-  户外派:'我喜欢早起、爬山和看海。天气好的周末，带上饭团和一壶茶，找块能晒太阳的草地坐一会儿就很满足。',
-  音乐现场:'平时耳机不离身，周末喜欢听现场。每次去一个新地方，都会挑一首歌，后来一听就能想起当时的街景。',
-  手工控:'最近迷上了做拼贴。包装纸、车票和小票都舍不得扔，攒一攒就能做成一张独一份的明信片。',
-  动漫同好:'我会为了喜欢的角色重看整部动画。喜欢逛二手店淘周边，也很爱和同好交换冷门番推荐。',
-  爱下厨:'我喜欢逛超市、研究当季食材，也会为了试个新菜谱折腾一下午。最开心的是朋友吃完主动问我怎么做。'
+  在读本科:'女生，在东京读大二，来日本 3 年了。ENFJ，喜欢拍照，性格随和，边走边聊很自在。',
+  在读硕士:'在大阪读研一，来日本两年了。平时在梅田附近活动，爱逛展、看建筑，慢热又细心。',
+  在日工作:'在东京工作，在日 5 年，周末比较有空。喜欢街拍，熟悉涩谷和代官山一带。',
+  长期定居:'住在京都第 8 年，平时常骑车逛小巷。性格温和，熟悉河原町周边的小店和休息点。',
+  自由职业:'自由职业者，住横滨，在日 6 年。工作日也能安排时间，喜欢散步和胶片摄影。',
+  简洁版:'常住东京，在日 3 年。日常用中日双语，随和好聊，喜欢拍照和找小店。',
+  语言学校:'男生，在东京读语言学校，来日本 1 年。住在池袋附近，平时爱逛中古店，也喜欢动漫。',
+  交换留学:'在京都交换留学，平时常去鸭川和出町柳。喜欢拍人像和风景，拍照时很有耐心。',
+  打工度假:'目前在札幌打工度假，住了大半年。喜欢户外和咖啡，对市中心的街道挺熟悉。',
+  带娃日常:'在东京生活 7 年，家里有小朋友。平时出门很留意电梯、母婴室和能歇脚的地方。',
+  熟悉街区:'住在福冈第 4 年，常在博多和天神一带活动。爱吃拉面，出门喜欢提前查好店休日。',
+  慢游日常:'常住大阪，在日 4 年。INFP，喜欢书店和公园，话不多，习惯按同行人的节奏慢慢走。'
  }
  const styles=Object.keys(intros)
  const matchedIntro=text=>styles.filter(style=>intros[style]===text)
@@ -93,6 +94,29 @@ const CardOptions=(()=>{
   if(row.length)lines.push(row.join(' · '))
   return lines
  }
- return {intros,styles,services,matchedIntro,limit,parts,toggle,tripLimit,toggleTrip,tripKind,serviceHints,wrap,titleLines}
+ // 仅检查本次要公开的文字，不改动原始资料。识别常见写法，不能替代平台审核。
+ function contactRisk(text){
+  const value=String(text||'').normalize('NFKC').replace(/[\u200b-\u200d\ufeff]/g,'')
+  if(/(?:https?|ftp):\s*\/|www\s*[.。]|[\p{L}\d-]\.(?:[a-z]{2,63}(?![a-z\d])|中国|公司|网络|网址)|[a-z\d-]。(?:cn|com|jp|net|org|app|io)\b|(?:\d{1,3}\.){3}\d{1,3}\b/iu.test(value))return '网址'
+  if(/二维码|二維碼|扫码|掃碼|qr\s*(?:code|码|碼)/i.test(value))return '扫码提示'
+  if(/微信(?:号|同号|联系|私聊)|加(?:我)?微信|weixin|wechat|(?:^|[^\w])(?:vx|wx)\s*[:：]/i.test(value))return '站外联系方式'
+  return ''
+ }
+ function checkPublic(fields){
+  for(const [label,value] of Object.entries(fields)){
+   const risk=contactRisk(value)
+   if(risk)return '「'+label+'」里可能有'+risk+'，请修改或隐藏后再生成。'
+  }
+  return ''
+ }
+ function offerText(defaults,options,formatMoney,formatDuration){
+  const hourly=defaults.billing==='hourly'
+  const amount=hourly?defaults.hourlyRate:defaults.price
+  const price=options.showPrice&&amount!=null?
+   (hourly?formatMoney(amount)+' / 小时':'一口价 '+formatMoney(amount)):''
+  const minimum=options.showMinimum?formatDuration(defaults.minMinutes)+'起约':''
+  return {quote:[price,minimum].filter(Boolean).join(' · '),terms:options.terms?.trim()||''}
+ }
+ return {intros,styles,services,matchedIntro,limit,parts,toggle,tripLimit,toggleTrip,tripKind,serviceHints,wrap,titleLines,checkPublic,contactRisk,offerText}
 })()
 if(typeof module!=='undefined')module.exports=CardOptions

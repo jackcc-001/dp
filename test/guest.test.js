@@ -102,6 +102,8 @@ test('仅查档期、打开编辑或回复不算访客使用，收藏和成功�
 })
 
 const oldKey='tokyo-techo-1',newKey='tokyo-techo-2',placeKey='tokyo-techo-3'
+const profileKey='tokyo-techo-card-profile'
+const offer={kind:'拍照陪同 · 城市散步',terms:'提前一天约好地点',showPrice:true,showMinimum:true}
 const place={id:'garden',city:'东京',title:'庭园',note:'东门见'}
 const placeText={address:'公园路 1 号',category:'景点',tags:['适合拍照','有座位'],pin:true}
 const placeDetails={...placeText,photoId:'a'.repeat(32)}
@@ -113,6 +115,109 @@ function booking(id,date='2099-12-31'){
 function oldBook(...trips){
  return JSON.stringify({version:3,region:{...Book.japan,currency:'CNY'},profile:{name:'访客',about:''},trips,blocks:[]})
 }
+
+test('访客公开设置独立保存，旧页改昵称或收藏时仍读同一份手帖和照片',async()=>{
+ const b=browser(),old=oldBook(booking('first'))
+ b.storage.set(oldKey,old)
+ const page=b.page()
+ page.book.favorites.push({...place,details:placeDetails})
+ page.save()
+ const before=b.storage.get(placeKey)
+ assert.equal(b.storage.has(profileKey),false)
+ page.book.profile.offer=offer
+ page.save()
+ assert.equal(b.storage.get(oldKey),old)
+ assert.equal(b.storage.get(placeKey),before)
+ assert.deepEqual(JSON.parse(b.storage.get(profileKey)),offer)
+ const fromOldPage=JSON.parse(before)
+ fromOldPage.profile={name:'旧页改名',about:'在东京读书'}
+ fromOldPage.favorites[0].note='南门见'
+ b.storage.set(placeKey,JSON.stringify(fromOldPage))
+ const latest=b.page()
+ assert.deepEqual(structuredClone(latest.book.profile),{...fromOldPage.profile,offer})
+ assert.equal(latest.book.favorites[0].note,'南门见')
+ assert.equal(latest.book.favorites[0].details.photoId,placeDetails.photoId)
+ await latest.action('backup')
+ assert.deepEqual(JSON.parse(await latest.ui.downloads[0].text()).profile.offer,offer)
+ await latest.action('legacyBackup')
+ assert.equal(JSON.parse(await latest.ui.downloads[1].text()).profile.offer,undefined)
+ delete latest.book.profile.offer
+ latest.save()
+ assert.equal(b.storage.has(profileKey),false)
+ assert.equal(b.page().book.profile.offer,undefined)
+ assert.equal(b.requests.length,0)
+})
+
+test('可约卡设置以外的页面改动不会覆盖另一页的新设置，空间不足时原件保留并可重试',async()=>{
+ const b=browser(),page=b.page()
+ page.book.profile.offer=offer
+ page.save()
+ const stale=b.page(),raw=b.storage.get(newKey)
+ page.book.profile.offer={kind:'日语翻译'}
+ page.save()
+ assert.equal(b.storage.get(newKey),raw)
+ stale.book.profile.name='未保存'
+ stale.save()
+ assert.match(stale.warning,/另一页/)
+ await stale.action('backup')
+ assert.deepEqual(JSON.parse(await stale.ui.downloads[0].text()).profile.offer,offer)
+ for(const blocked of [profileKey,newKey]){
+  const fresh=b.page(),original=new Map(b.storage),write=b.localStorage.setItem
+  fresh.book.profile={name:'新昵称',about:'在东京读书',offer}
+  b.localStorage.setItem=(key,value)=>{if(key===blocked)throw Error('quota');write(key,value)}
+  fresh.save()
+  assert.deepEqual(b.storage,original)
+  assert.equal(fresh.unsaved,true)
+  assert.match(fresh.warning,/保存失败/)
+  b.localStorage.setItem=write
+  fresh.save()
+  assert.equal(fresh.unsaved,false)
+  assert.deepEqual(structuredClone(b.page().book.profile),{name:'新昵称',about:'在东京读书',offer})
+  b.storage.clear()
+  for(const [key,value] of original)b.storage.set(key,value)
+ }
+ b.storage.set(profileKey,'{')
+ const corrupt=b.page(),original=new Map(b.storage)
+ corrupt.save()
+ assert.match(corrupt.warning,/无法读取/)
+ assert.deepEqual(b.storage,original)
+})
+
+test('访客导入和 JSON 导入可带上服务和预约要求，已有设置不会覆盖，清空设置也会同步声明',async()=>{
+ for(const mode of ['move','readImport']){
+  const b=browser(),guest=b.page()
+  guest.book.profile.offer=offer
+  guest.save()
+  await guest.action('account')
+  assert.match(guest.ui.modal,/关于我、服务和预约要求/)
+  const next={...Book.blank(),profile:{name:'',about:'',offer:{terms:'已有要求'}}}
+  const incoming={...guest.book,favorites:[place]}
+  const account=b.page(true)
+  if(mode==='readImport')account.ui.nodes['#file']={files:[new Blob([JSON.stringify(guest.book)])]}
+  await account.action(mode)
+  assert.equal(account.book.profile.offer,undefined)
+  assert.match(account.ui.prompt,/可约卡资料/)
+  assert.equal(b.requests.length,0)
+  account.ui.ok()
+  assert.deepEqual(structuredClone(account.book.profile.offer),offer)
+  assert.equal(b.requests[0].body.cardProfile,1)
+  assert.equal(b.requests[0].body.placeDetails,1)
+  assert.deepEqual(b.requests[0].body.book.profile.offer,offer)
+  const existing=b.page(true)
+  existing.book.profile=next.profile
+  if(mode==='move')b.storage.set(newKey,JSON.stringify({...incoming,profile:{name:'',about:''}}))
+  else existing.ui.nodes['#file']={files:[new Blob([JSON.stringify(incoming)])]}
+  await existing.action(mode)
+  assert.match(existing.ui.prompt,/保留原有资料/)
+  existing.ui.ok()
+  assert.deepEqual(structuredClone(existing.book.profile),next.profile)
+  assert.equal(existing.book.favorites.length,1)
+  const cleared=b.page(true)
+  cleared.save()
+  assert.equal(b.requests.at(-1).body.cardProfile,1)
+  assert.equal(b.requests.at(-1).body.book.profile.offer,undefined)
+ }
+})
 
 test('旧访客记录只读回退，登录后核对同一份，首次保存分开后旧页不能覆盖新版',async()=>{
  const b=browser(),raw=oldBook(booking('first'))
