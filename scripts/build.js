@@ -6,6 +6,7 @@ const {execFileSync} = require('node:child_process')
 const {adminReady} = require('../lib/auth')
 const {validAdminPath} = require('../lib/dashboard')
 const {initializeNeon} = require('./init')
+const {writeRelease} = require('./release')
 const root = path.join(__dirname,'..')
 async function build() {
   for (const folder of ['api','lib','public','dashboard','scripts']) {
@@ -27,7 +28,8 @@ async function build() {
     const png = fs.readFileSync(path.join(root,'public',icon.src))
     if (png.readUInt32BE(16)+'x'+png.readUInt32BE(20)!==icon.sizes) throw Error('图标尺寸不符 '+icon.src)
   }
-  console.log('网页资源及 JavaScript 语法检查通过。')
+  writeRelease()
+  console.log('网页资源及 JavaScript 语法检查通过。已生成 dist 目录。')
   if (process.env.VERCEL_ENV==='production') {
     if (!validAdminPath(process.env.ADMIN_PATH)) throw Error('请在 Production 设置 ADMIN_PATH，需为 32 位小写十六进制字符，不含斜杠。')
     if (!adminReady(process.env.ADMIN_PASSWORD)) throw Error('请在 Production 设置独立的 ADMIN_PASSWORD，需 24 到 128 位，首尾不含空格。')

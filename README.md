@@ -18,6 +18,8 @@
 
 打开 [Vercel 新建项目](https://vercel.com/new)，连接 GitHub，选择上面的仓库并点 Import。Framework Preset 选 **Other**。保留仓库里 `vercel.json` 的安装、构建与输出设置，默认生产分支选 `main`。保留系统变量自动暴露的默认设置，构建脚本读取 `VERCEL_ENV` 来判断是否为正式部署。
 
+V3.4.3 起，`npm run build` 由 `scripts/release.js` 生成 `dist/`，首页和 `/version.json` 共用本次构建的标记。请一并提交 `public/updates.js`、`scripts/release.js` 与配置变更。`dist/` 不需要提交。`vercel.json` 已将输出目录设为 `dist`，若项目里曾手动将 Output Directory 固定为 `public`，改用仓库配置。项目根目录保持不变。
+
 在 Environment Variables 中添加下面三项，范围仅选 **Production**。密钥在 Vercel 中设置，不要写进前端、截图、GitHub 或反馈表单。
 
 | 名称 | 填写内容 |
@@ -69,6 +71,13 @@ openssl rand -hex 16
 - [iPhone Safari](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios) 点底部「… → 共享」，部分布局可直接点共享图标。[iPhone Chrome](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DiOS&hl=zh-Hans) 点地址栏旁的共享图标。向下滑动，有「查看更多」就点开，选择「添加到主屏幕」，如有「作为网页 App 打开」则开启，最后点「添加」。Safari 中找不到入口，可在共享菜单底部的「编辑操作」中添加。
 - 在微信等内置浏览器里，建议先复制地址到上述浏览器打开。
 - 桌面图标指向当前站点首页，打开仍需联网。不同浏览器和独立窗口可能不共享登录状态或访客记录，切换前建议先导出备份。若需要迁移访客数据，请由本人核对后导入。
+
+### 桌面手帖如何更新
+
+- 如果桌面上打开的仍是 V3.4.2 或更早的页面，等手帖保存完成，先处理好未提交的内容，再从手机最近任务中关闭手帖并重新打开。浏览器快捷方式可直接刷新对应标签。保留原来的桌面图标和网站数据。
+- 从 V3.4.3 开始，在「数据管理」或「我的」底部可以看当前版本并点「检查更新」。打开手帖、从后台切回和网络恢复时也会检查。版本检查只读取公开的 `/version.json`，不发送账号凭据或手帖内容。
+- 首页或行程页顶部空闲时，打开或切回可自动载入新版。正在填表、同步、浏览其他页面或留有反馈草稿时，先保留当前页面，发现更新后可点「立即更新」。有未保存的手帖或反馈草稿时先处理再更新。检查失败时仍可继续使用已打开的页面。
+- 发布后可对照正式域名下的 `/version.json` 与手帖中的版本号。修改网页、样式或脚本后，即使版本号未变，新的构建标记也会触发更新。若另设了 CDN 缓存规则，请让 `/`、`/index.html` 和 `/version.json` 遵循站点的 `no-store` 响应头。
 
 ## 行程和可约卡
 

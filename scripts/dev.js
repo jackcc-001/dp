@@ -9,6 +9,7 @@ const {createHandler} = require('../lib/service')
 const {adminReady} = require('../lib/auth')
 const {validAdminPath} = require('../lib/dashboard')
 const {localDB} = require('./local-db')
+const {releaseFiles} = require('./release')
 const config = require('../vercel.json')
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'}
 const root=path.join(__dirname,'../public')
@@ -17,14 +18,22 @@ function staticFiles(req,res) {
   let file = url.pathname
   if (file==='/') file='/index.html'
   res.setHeader('Cache-Control','no-store')
-  const mime=types[path.extname(file)]
-  if (!mime || !/^\/[\w-]+\.[a-z]+$/.test(file) || !['GET','HEAD'].includes(req.method) || !fs.existsSync(path.join(root,file))) {
+  const mime=file==='/version.json' ? 'application/json; charset=utf-8' : types[path.extname(file)]
+  if (!mime || !/^\/[\w-]+\.[a-z]+$/.test(file) || !['GET','HEAD'].includes(req.method)) {
     res.writeHead(404)
     res.end()
     return
   }
-  res.setHeader('Content-Type',mime)
-  res.end(req.method==='HEAD' ? undefined : fs.readFileSync(path.join(root,file)))
+  try {
+    const data = file==='/index.html' || file==='/version.json'
+      ? releaseFiles().get(file.slice(1))
+      : fs.readFileSync(path.join(root,file))
+    res.setHeader('Content-Type',mime)
+    res.end(req.method==='HEAD' ? undefined : data)
+  } catch (err) {
+    res.writeHead(err.code==='ENOENT' ? 404 : 500)
+    res.end()
+  }
 }
 
 async function start({port=51849,adminPassword,adminPath=randomBytes(16).toString('hex'),directory}) {

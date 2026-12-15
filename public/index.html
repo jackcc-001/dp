@@ -13,24 +13,28 @@
 <title>带路手帖 · 我的陪同日历</title>
 <link rel="icon" href="leaf.svg" type="image/svg+xml">
 <link rel="preload" href="ginza.webp" as="image">
-<link rel="stylesheet" href="style.css?v=342">
+<link rel="stylesheet" href="style.css?v=343">
 <link rel="stylesheet" href="availability.css?v=342">
 <link rel="stylesheet" href="monthly.css?v=340">
 </head>
 <body>
 <header><div class="wrap head"><button class="logo" data-do="home" aria-label="带路手帖首页"><img src="leaf.svg" width="40" height="40" alt="">带路手帖</button><div id="role"></div></div></header>
 <aside class="wrap" id="installBanner" hidden aria-label="快捷打开手帖"></aside>
+<aside class="wrap" id="updateBanner" hidden aria-label="手帖更新">
+ <div class="update-strip row"><span role="status" id="updateNote"></span><button type="button" class="text" id="updateNow">立即更新</button></div>
+</aside>
 <div class="wrap" id="syncStatus" role="status"></div><main class="wrap" id="main"></main>
 <footer class="wrap" id="foot"></footer>
 <nav id="tabs" aria-label="主导航"></nav>
 <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
 <div id="notice" role="status" aria-live="polite"></div>
 <script src="book.js?v=340"></script>
-<script src="account.js?v=341"></script>
+<script src="account.js?v=343"></script>
 <script src="feedback.js?v=331"></script>
 <script src="organizer.js?v=342"></script>
 <script src="availability.js?v=340"></script>
 <script src="monthly.js?v=340"></script>
-<script src="app.js?v=342"></script>
+<script src="updates.js?v=343"></script>
+<script src="app.js?v=343"></script>
 </body>
 </html>

@@ -178,7 +178,17 @@ window.addEventListener('beforeunload',event=>{
  if(saving||dirty){event.preventDefault();event.returnValue=''}
 })
 window.addEventListener('online',()=>flush())
-window.addEventListener('pageshow',event=>{if(event.persisted&&hosted&&!saving&&!dirty)location.reload()})
+// 从浏览器的前进后退缓存恢复时仍核对登录状态，避免用整页刷新打断编辑。
+window.addEventListener('pageshow',async event=>{
+ if(!event.persisted||!hosted||!db||sessionChanged||dirty||saving)return
+ const priorBook=db, priorRevision=revision, priorGuest=guestSnapshot
+ try{
+  const session=await api('session')
+  if(sessionChanged||db!==priorBook||revision!==priorRevision||guestSnapshot!==priorGuest)return
+  if((session.account||'')===account&&(account?session.revision===revision:guestRaw()===guestSnapshot))return
+  if(!saving&&!dirty&&!syncError&&(account||storageOk)&&!sheet.open&&!feedbackDraft.message.trim())useSession(session)
+ }catch{} // 离线时保留当前页面
+})
 function loginForm(register=false,destination=''){
  if(!account&&dirty){
   modal('本页修改尚未保存',`<p class="tip amber">${guestWarning()} 重新加载后再登录或注册。</p><div class="pair">${btn('backup','导出本页备份','primary')}${btn('reload','重新加载','plain')}</div>`)
@@ -253,7 +263,9 @@ function accountMenu(){
  ${account&&db.trips.some(item=>item.id==='sample')?btn('open:sample','查看旧版示例记录','text','book'):''}
  ${hosted?btn('feedback','意见反馈','secondary','chat'):''}
  ${!account&&hosted?btn('guestPrivacy','访客统计 · '+(guestStatsEnabled()?'已开启':'已关闭'),'text'):''}
- ${account?'<p class="meta">'+statisticsNotice+'</p>'+btn('logout','退出登录','text'):''}<div role="alert" class="err"></div></div>`)
+ ${account?'<p class="meta">'+statisticsNotice+'</p>'+btn('logout','退出登录','text'):''}
+ <div class="version-panel" id="versionPanel" hidden></div><div role="alert" class="err"></div></div>`)
+ if(typeof PageUpdates!=='undefined')PageUpdates.attachMenu()
 }
 function localStorageAvailable(legacy=false){
  try{return guestRaw(legacy)!==null}catch{return false}

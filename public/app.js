@@ -1448,5 +1448,5 @@ sheet.addEventListener('close',checkDay)
 sheet.addEventListener('close',()=>{if(!sheet.open)releasePreview()})
 setInterval(checkDay,30000)
 HomeScreen.renderBanner()
-boot()
+boot().then(()=>{if(hosted&&db)PageUpdates.start()})
 

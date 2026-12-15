@@ -466,6 +466,10 @@ fieldset.fields{min-inline-size:0;margin:0;border:0;padding:0}
 /* 桌面入口可以收起，始终可在数据管理中查看。 */
 #installBanner{display:none}
 .install-strip{display:flex;align-items:center;background:var(--sage);border-radius:14px;color:var(--green);margin-top:10px}
+.update-strip{margin-top:10px;padding:5px 14px;border-radius:14px;background:var(--sage);color:var(--green);font-size:.88rem}
+.update-strip button,.version-panel button{flex:none;min-height:44px}
+.version-panel{border-top:1px solid var(--edge);padding-top:5px}
+.version-panel .sub:empty{display:none}
 .install-link{padding-left:12px;flex:1;justify-content:flex-start;min-height:44px}
 .install-link span{font-weight:400;font-size:.78rem;color:#4b705f}
 .install-guide img{border-radius:12px}
