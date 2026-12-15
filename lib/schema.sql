@@ -27,6 +27,16 @@ CREATE TABLE IF NOT EXISTS activity (
   PRIMARY KEY (user_id, day, feature)
 );
 CREATE INDEX IF NOT EXISTS walkbook_activity_day ON activity(day, user_id);
+-- 访客仅做当天去重，次日有新上报时清除旧摘要，日汇总单独保存。
+CREATE TABLE IF NOT EXISTS guest_seen (
+  day date NOT NULL,
+  digest text NOT NULL,
+  PRIMARY KEY (day, digest)
+);
+CREATE TABLE IF NOT EXISTS guest_daily (
+  day date PRIMARY KEY,
+  used integer NOT NULL
+);
 CREATE TABLE IF NOT EXISTS feedback (
   id uuid PRIMARY KEY,
   user_id uuid REFERENCES users(id) ON DELETE SET NULL,

@@ -18,6 +18,7 @@ test('运营统计按日本自然日和账号去重', async context => {
     SET TIME ZONE 'America/New_York';
     CREATE TABLE users (id uuid PRIMARY KEY, registered_on date NOT NULL);
     CREATE TABLE activity (user_id uuid, day date, feature text, PRIMARY KEY(user_id, day, feature));
+    CREATE TABLE guest_daily (day date PRIMARY KEY, used integer NOT NULL);
     CREATE TABLE feedback (id uuid PRIMARY KEY, status text NOT NULL);
   `)
 
@@ -32,7 +33,7 @@ test('运营统计按日本自然日和账号去重', async context => {
       ],
       trend: Array.from({length: 14}, (_, index) => ({
         day: new Date(Date.UTC(2025, 11, 20 + index)).toISOString().slice(0, 10),
-        active: 0, registered: 0, used: 0
+        active: 0, registered: 0, used: 0, guests: 0
       })),
       features: features.slice(1).map(key => ({key, users: 0}))
     })
@@ -57,6 +58,7 @@ test('运营统计按日本自然日和账号去重', async context => {
   await member(-1, [[0, 'open', 'share']])
   await member(0, [[0, 'open']])
   await member(0, [])
+  await query("INSERT INTO guest_daily VALUES ('2026-01-01',8),('2026-01-02',4)")
   for (const status of ['new', 'new', 'doing', 'done']) {
     await query('INSERT INTO feedback VALUES ($1, $2)', [randomUUID(), status])
   }
@@ -76,9 +78,9 @@ test('运营统计按日本自然日和账号去重', async context => {
     assert.equal(stats.usedWeek, 4)
     assert.equal(stats.repeatWeek, 2)
     assert.equal(stats.pending, 2)
-    assert.deepEqual(stats.trend[0], {day: '2025-12-20', active: 1, registered: 0, used: 1})
-    assert.deepEqual(stats.trend.at(-2), {day: '2026-01-01', active: 2, registered: 1, used: 1})
-    assert.deepEqual(stats.trend.at(-1), {day: today, active: 3, registered: 2, used: 2})
+    assert.deepEqual(stats.trend[0], {day: '2025-12-20', active: 1, registered: 0, used: 1, guests: 0})
+    assert.deepEqual(stats.trend.at(-2), {day: '2026-01-01', active: 2, registered: 1, used: 1, guests: 8})
+    assert.deepEqual(stats.trend.at(-1), {day: today, active: 3, registered: 2, used: 2, guests: 4})
     assert.deepEqual(stats.features, [
       {key: 'trip', users: 2}, {key: 'schedule', users: 0}, {key: 'bill', users: 3},
       {key: 'poster', users: 0}, {key: 'returncard', users: 0}, {key: 'share', users: 1}

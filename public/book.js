@@ -132,17 +132,51 @@ function instant(date,minutes,region){
  function visible(rows,signedIn,now=Date.now()){
   return signedIn?rows:rows.filter(t=>!isPast(t,now))
  }
+ // 碰面点单独展示，备选地点不计入进度。标记到过只改变自己的手帖。
+ function routeProgress(t){
+  let total=0,visited=0,next=-1
+  t.stops.forEach((stop,index)=>{
+   if(!index||stop.skip)return
+   total++
+   if(stop.done)visited++
+   else if(next===-1)next=index
+  })
+  return {total,visited,next}
+ }
+ function tripPhase(t,now=Date.now()){
+  if(t.done)return '已结束'
+  const localDay=wall(t.region,now).toISOString().slice(0,10)
+  if(t.date<localDay)return '过往行程'
+  if(t.date>localDay)return Date.parse(t.date)-Date.parse(localDay)===86400000?'明天':'待出行'
+  const finish=t.end+t.extras.reduce((sum,item)=>sum+item.minutes,0)
+  if(now<instant(t.date,t.start,t.region))return '今天碰面'
+  return now<instant(t.date,finish,t.region)?'约定时段内':'今天的行程'
+ }
  function captions({city,zone,kind,date,start,end,name,about}){
   const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
-  const slot=`${date}  ${start} – ${end}（${local}）`
-  const intro=[name?'你好，我是'+name+'。':'',about].filter(Boolean).join('\n')
+  const slot=`${start} – ${end}（${local}）`
+  const intro=[name?'嗨，我是'+name+' 👋':'',about].filter(Boolean).join('\n')
   const tag=city.replace(/[\s#]/g,'')
+  const shortDate=date.replace(/^\d{4}年/,'').replace(/\s+/g,' ')
+  const ideas=[
+   [/旅拍|拍照|摄影/,'想带几张自然的旅行照回家？','把喜欢的照片发给我吧，先挑喜欢的街景，再商量怎么走。','旅拍'],
+   [/接送|接机|送机/,'带着行李，怎么碰面最方便？','告诉我抵达时间和行李件数，我们一起挑个好找的碰面点。','出行'],
+   [/陪诊|就医/,'一个人去医院，想有人同行？','可以先聊时间和大致区域，个人资料不用写在评论里。','生活'],
+   [/翻译|商务|日语/,'有场重要的见面，想找人一起去？','先聊聊场合和需要协助的环节，看看时间怎么安排。','生活'],
+   [/购物|逛店/,'收藏夹里的店，怎么逛才顺路？','把最想去的两三家店发我，顺着街区慢慢逛，中途也能坐下来歇会儿。','逛街'],
+   [/散步|漫步|街区/,'比起赶景点，更想逛逛小街？','从你想去的一家店出发，拐进旁边的小巷，走累了就找家咖啡店坐坐。','城市散步']
+  ]
+  const [,hook,detail,topic]=ideas.find(([pattern])=>pattern.test(kind))||
+   [null,'有想去的地方，想找人同行？','告诉我你最想做的一件事，还有大概几个人，我们一起商量怎么安排。','自由行']
   return {
-   red:[`${city}地陪｜${kind}`,slot+' 可约',intro,'想去哪里、喜欢什么节奏，都可以提前告诉我。出发前，我们再确认一下时间和碰面地点。',`#${tag}旅行 #${tag}地陪`].filter(Boolean).join('\n\n'),
-   moments:[`${date} 我在${city}有一段空档，${start} – ${end}（${local}）。`,`可以约${kind}。`, '如果你或朋友刚好来玩，欢迎来找我聊聊想去的地方。'].join('\n')
+   red:[`${city}地陪｜${shortDate.split(' ')[0]}可约 ✨`,hook+'\n'+detail,
+    `📍 ${city} · ${kind}\n🗓️ ${date}\n🕰️ ${slot}`,intro,
+    '这天刚好在'+city+'的话，来聊聊你的计划吧～',
+    `#${tag}旅行 #${tag}地陪 #${tag}${topic}`].filter(Boolean).join('\n\n'),
+   moments:[`${shortDate} 我在${city}有空，${slot}。`,`可以约${kind}。你或朋友那天也在的话，微信找我就好～`].join('\n')
   }
  }
- return {visible,captions,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,totals,settle,undo}
+ return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,totals,settle,undo}
 })()
 if(typeof module!=='undefined')module.exports=Book
 

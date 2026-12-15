@@ -14,9 +14,43 @@ const statisticsNotice='登录后会统计活跃日期（日本时间）和用�
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
 
-// 只报功能名。即使统计服务不可用，也不影响读写手帖。
+// 访客去重和手帖分开，不随手帖导出、导入或同步。收到确认后只保留日期。
+const guestDayKey='walkbook-guest-day'
+const guestOptOut='walkbook-no-guest-stats'
+let guestPaused=false
+function guestStatsEnabled(){
+ try{return !guestPaused&&localStorage.getItem(guestOptOut)!=='off'}catch{return false}
+}
+function clearOldGuestDay(){
+ try{
+  const saved=localStorage.getItem(guestDayKey)
+  if(saved&&saved.split('/')[0]!==today(Book.japan))localStorage.removeItem(guestDayKey)
+ }catch{}
+}
+async function countGuest(day){
+ if(account||sessionChanged||!guestStatsEnabled()||day!==today(Book.japan))return
+ const saved=localStorage.getItem(guestDayKey)
+ if(saved===day)return
+ const [previous,token]=saved?.split('/')||[]
+ const random=previous===day&&/^[a-f0-9]{32}$/.test(token)?token:
+  Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('')
+ const pending=day+'/'+random
+ localStorage.setItem(guestDayKey,pending)
+ await api('guest-use',{day,token:random})
+ if(localStorage.getItem(guestDayKey)===pending)localStorage.setItem(guestDayKey,day)
+}
+// 统计失败不阻塞手帖。访客不上传功能名，仅在真正操作时按日本日期记一次。
 async function recordUse(feature){
- if(!hosted||!account||sessionChanged||!feature)return
+ if(!hosted||sessionChanged||!feature)return
+ if(!account){
+  if(!['trip','schedule','bill','poster','returncard','share'].includes(feature))return
+  try{
+   const day=today(Book.japan)
+   if(navigator.locks)await navigator.locks.request(guestDayKey,()=>countGuest(day))
+   else await countGuest(day)
+  }catch{}
+  return
+ }
  const recorded=recordedFeatures
  const key=today(Book.japan)+'/'+feature
  if(recorded.has(key))return
@@ -25,7 +59,7 @@ async function recordUse(feature){
  catch{recorded.delete(key)}
 }
 function recordOpen(){
- if(!document.hidden)recordUse('open')
+ if(!document.hidden){clearOldGuestDay();recordUse('open')}
 }
 document.addEventListener('visibilitychange',recordOpen)
 
@@ -74,12 +108,17 @@ function status(){
  const label=account?(syncError?'尚未同步':dirty||saving?'正在保存…':'已保存到账号'):(storageOk?'访客 · 仅保存在此浏览器':'本机保存不可用，请导出备份')
  const warning=syncError||(!account&&!storageOk?'本机数据读取或保存失败，请先导出当前记录。':'')
  get('#syncStatus').innerHTML=warning?`<div class="tip amber row"><div>${escapeText(warning)}</div><div class="inline">${account?btn('retry','重试','text'):''}${btn('backup','导出','text')}${btn('reload','重新加载','text')}</div></div>`:''
- get('#foot').innerHTML=`<span>${label}</span><div class="foot-actions">${btn('account','数据管理','text','tune')}${hosted?btn('feedback','意见反馈','text','chat'):''}</div>`
+ const privacy=!account&&hosted?btn('guestPrivacy',guestStatsEnabled()?'访客统计 · 可关闭':'访客统计已关','text'):''
+ get('#foot').innerHTML=`<span>${label}</span><div class="foot-actions">${btn('account','数据管理','text','tune')}${hosted?btn('feedback','意见反馈','text','chat'):''}${privacy}</div>`
 }
 function save(...features){
  if(!account){
   if(!guestError){
-   try{localStorage.setItem(storageKey,JSON.stringify(db));storageOk=true}catch{storageOk=false}
+   try{
+    localStorage.setItem(storageKey,JSON.stringify(db))
+    storageOk=true
+    if(features.length)recordUse(features.find(Boolean))
+   }catch{storageOk=false}
   }
   return
  }
@@ -149,16 +188,38 @@ function loginForm(register=false,destination=''){
   finally{sheet.oncancel=null;buttons.forEach(b=>b.disabled=false)}
  }
 }
+function guestPrivacy(){
+ const enabled=guestStatsEnabled()
+ modal('访客统计',`<div class="stack">
+ <p>只打开手帖不会计数。保存行程、档期、账单或生成卡片、分享文案时，每个浏览器每天计一次。</p>
+ <p class="sub">仅发送日本日期和当天的随机标记，不发送手帖内容、功能名或设备指纹。每天重新计数，不跨天关联。</p>
+ <p class="sub">此设置保存在当前浏览器。关闭后停止上报，已汇总的数量会保留。</p>
+ ${btn('toggleGuest',enabled?'关闭访客统计':'开启访客统计','primary')}
+ <div role="alert" class="err"></div></div>`)
+ get('[data-do=toggleGuest]').onclick=()=>{
+  try{
+   if(enabled){
+    localStorage.setItem(guestOptOut,'off')
+    const value=localStorage.getItem(guestDayKey)
+    if(value)localStorage.setItem(guestDayKey,value.split('/')[0])
+   }else localStorage.removeItem(guestOptOut)
+   guestPaused=false
+   sheet.close();status();tell(enabled?'已关闭访客统计':'已开启访客统计')
+  }catch{guestPaused=true;status();dataError('无法保存设置，本页已暂停访客统计。')}
+ }
+}
 function accountMenu(){
  const local=account&&localStorageAvailable()
  modal(account?'我的账号':'我的手帖',`<div class="stack">
  <div class="tip"><strong>${account?escapeText(account):'访客模式'}</strong><p>${account?(syncError|| (saving?'正在保存':'数据已保存在服务器，其他设备登录后刷新可见。')):'记录只存在当前浏览器，清除网站数据前请先备份。'}</p></div>
  ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
  <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">${db.region.zone}</p></div>${btn('region','常用城市','secondary','pin')}</div>
+ <div class="row"><div><h3>我的信息</h3><p class="sub">${escapeText(db.profile.name)||'可约卡上的公开介绍'}</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
  ${local?btn('move','从本机访客导入','secondary'):'' }
  ${account&&db.trips.some(item=>item.id==='sample')?btn('open:sample','查看旧版示例记录','text','book'):''}
  ${hosted?btn('feedback','意见反馈','secondary','chat'):''}
+ ${!account&&hosted?btn('guestPrivacy','访客统计 · '+(guestStatsEnabled()?'已开启':'已关闭'),'text'):''}
  ${account?'<p class="meta">'+statisticsNotice+'</p>'+btn('logout','退出登录','text'):''}<div role="alert" class="err"></div></div>`)
 }
 function localStorageAvailable(){
@@ -214,6 +275,7 @@ function importPrompt(){
 async function accountAction(key){
  if(key==='reload'){location.reload();return}
  if(key==='account'){accountMenu();return}
+ if(key==='guestPrivacy'&&!account&&hosted){guestPrivacy();return}
  if(key==='backup'){
   if(!account&&[...db.trips,...db.blocks].some(t=>Book.isPast(t))){signInForHistory();return}
   downloadBackup();return

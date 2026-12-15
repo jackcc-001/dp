@@ -3,6 +3,8 @@
 const get=selector=>document.querySelector(selector)
 const escapeText=value=>String(value??'').replace(/[&<>"']/g,letter=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[letter]))
 const icons={
+ download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+ share:'M12 15V3m-5 5 5-5 5 5M5 10H3v11h18V10h-2',
  chat:'M6 4h12q3 0 3 3v8q0 3-3 3H10l-6 3v-4q-1-1-1-3V7q0-3 3-3Zm2 5h8m-8 4h5',
  train:'M6 3h12q2 0 2 3v9q0 3-3 3H7q-3 0-3-3V6q0-3 2-3ZM4 11h16M12 4v7m-4 4h.2m7.6 0h.2M8 18l-3 4m11-4 3 4',
  wc:'M12 3v18M4 5a1.4 1.4 0 1 0 2.8 0A1.4 1.4 0 0 0 4 5ZM2 15l2-6h3l2 6H2zm3.5 0v5m12-15a1.4 1.4 0 1 0 2.8 0 1.4 1.4 0 1 0-2.8 0ZM16 15V9h5v6m-3.6-1v6m2.3-6v6',
@@ -211,7 +213,12 @@ const archiveState=()=>({trips:{mode:'all',query:'',month:''},bills:{mode:'all',
 let filters=archiveState()
 let lastDay=''
 function checkDay(){
- if(!db||document.hidden||sheet.open||lastDay===today())return
+ if(!db||document.hidden||sheet.open)return
+ if(lastDay===today()){
+  const phase=get('#tripPhase')
+  if(phase&&trip())phase.textContent=Book.tripPhase(trip())
+  return
+ }
  if(day===lastDay)day=today()
  if(page==='walk'||(!account&&page==='bill'))page=startPage()
  render()
@@ -280,10 +287,11 @@ function archive(kind){
 }
 
 function hero(t){
- return `<section class="hero ${t.region.zone==='Asia/Tokyo'?'japan':''}"><div class="hero-info"><div class="date">${icon('sun',17)} ${escapeText(t.region.city)} · ${dayLabel(t.date)}</div>
+ const date=(t.date.slice(0,4)!==today(t.region).slice(0,4)?t.date.slice(0,4)+'年':'')+dayLabel(t.date)
+ return `<section class="hero ${t.region.zone==='Asia/Tokyo'?'japan':''}"><div class="hero-info"><div class="date">${icon('sun',17)} ${escapeText(t.region.city)} · ${date}</div>
  <h1>${escapeText(t.title)}</h1>
  <div class="inline"><span class="icon-text">${icon('clock',17)}${range(t)}</span><span class="icon-text">${icon('people',18)}${t.people} 人</span></div>
- <div class="tags"><span>${escapeText(t.kind)}</span>${t.done?'<span>已结束</span>':t.id==='sample'?'<span>示例行程</span>':''}</div></div>
+ <div class="tags"><span id="tripPhase">${Book.tripPhase(t)}</span><span>${escapeText(t.kind)}</span>${t.id==='sample'?'<span>示例行程</span>':''}</div></div>
  ${t.done?'':btn('editTrip','编辑','edit-hero','edit')}</section>`
 }
 const tasks=t=>t.tasks||[]
@@ -343,16 +351,32 @@ function errands(t){
  ${t.wish?`<p>${escapeText(t.wish)}</p>`:'<div class="sub">记下偏好，下次就不用再问一遍。</div>'}
  ${t.note?`<div class="memo-note">${escapeText(t.note)}</div>`:''}
  <div class="tasklist">${list.map((task,index)=>`<div class="taskrow"><label class="check"><input type="checkbox" data-task="${index}" ${task.done?'checked':''}><span>${escapeText(task.text)}</span></label>${glyph('task:'+index,'more','修改待办'+(index+1))}</div>`).join('')}</div>
- <div class="row" style="margin-top:8px"><span class="only">${icon('lock',14)}仅自己可见</span></div></section>`
+ <div class="row" style="margin-top:8px"><span class="only">${icon('lock',14)}仅自己可见</span>${btn('task','加待办','text','plus')}</div></section>`
 }
 function routeSection(t){
+ const {total,visited,next}=Book.routeProgress(t)
  const stops=t.stops.slice(1).map((stop,index)=>{
-   const marked=stop.skip?'<span class="tag amber">备选</span>':''
-   return `<li class="stop"><div class="marker">${stop.rest?icon('cup'):two(index+1)}</div><div class="where"><div class="row"><div class="fit"><h3>${escapeText(stop.title)}${marked}</h3>${stop.text?`<p>${escapeText(stop.text)}</p>`:''}</div>${glyph('copyPlace:'+(index+1),'copy','复制地点'+stop.title)}${t.done?'':glyph('stop:'+(index+1),'more','调整'+stop.title)}</div></div></li>`
+   const i=index+1
+   const active=!t.done&&i===next
+   const marked=stop.skip?'<span class="tag amber">备选</span>':active?'<span class="tag">下一站</span>':''
+   const marker=stop.done?icon('check'):stop.rest?icon('cup'):two(i)
+   const toggle=t.done||stop.skip?`<span class="marker">${marker}</span>`:
+    btn('visited:'+i,marker,'marker','',`aria-pressed="${!!stop.done}" aria-label="${stop.done?'撤销到过':'标记到过'}${escapeText(stop.title)}"`)
+   return `<li class="stop ${stop.done?'visited':''} ${active?'next-stop':''}">${toggle}<div class="where"><div class="row"><div class="fit"><h3>${escapeText(stop.title)}${marked}</h3>${stop.text?`<p>${escapeText(stop.text)}</p>`:''}</div>${glyph('copyPlace:'+i,'copy','复制地点'+stop.title)}${t.done?'':glyph('stop:'+i,'more','调整'+stop.title)}</div></div></li>`
  }).join('')
- return `<section class="card route-card"><div class="row"><h2>${icon('route',22)}${t.done?'这次的路线':'计划去的地方'}</h2>${t.done?btn('share','行程单','text','copy'):btn('addStop','加地点','text','plus')}</div>
+ return `<section class="card route-card"><div class="row"><h2>${icon('route',22)}${t.done?'这次的路线':'行程路线'}</h2>${t.done?btn('share','行程单','text','copy'):btn('addStop','加地点','text','plus')}</div>
+ ${total&&!t.done?`<div class="route-count"><progress max="${total}" value="${visited}" aria-label="路线进度"></progress>已到 ${visited} / ${total} 站</div><p class="meta">点序号标记到过，再点可撤销。仅自己可见。</p>`:''}
  ${stops?`<ol class="timeline">${stops}</ol>`:`<p class="sub">${t.done?'这次只安排了碰面地点。':'还没有排路线，临时想去的地方也能加。'}</p>`}
  <div class="actionbar">${stops?btn('places','挑几个地点发给客人','text','map'):'<span></span>'}${btn(t.done?'resume':'finish',t.done?'恢复行程':'结束行程','text')}</div></section>`
+}
+function walkSummary(t){
+ const {total,next}=Book.routeProgress(t)
+ const left=tasks(t).filter(task=>!task.done).length
+ const label=next>0?t.stops[next].title:total?'已走完计划路线':'添加想去的地方'
+ return `<div class="walk-summary">
+  ${btn(total?'jumpRoute':'addStop',`<span class="ahead-label">${next>0?'下一站':'路线'}</span><strong>${escapeText(label)}</strong> <span aria-hidden="true">›</span>`,'ahead','route')}
+  ${btn(left?'jumpTasks':'task',left?left+' 件待办':'记待办','todo-link',left?'check':'plus')}
+ </div>`
 }
 function privateCard(t){
  const after=later(t)
@@ -363,9 +387,9 @@ function privateCard(t){
  <div class="actionbar">${btn('safety','给朋友报个平安','text','heart')}${after?'':btn('personal','预留时间','text','plus')}</div></section>`
 }
 function walk(t){
- const actions=`<section class="shortcuts" aria-label="随手用">${btn('tab:bill','本单账单','tool','book')}${btn('expense','记垫付','tool','bill')}${btn('return','回程卡','tool','train')}${btn('task','记待办','tool','edit')}</section>`
+ const actions=`<section class="shortcuts" aria-label="随手用">${btn('tab:bill','本单账单','tool','book')}${btn('expense','记垫付','tool','bill')}${btn('return','回程卡','tool','train')}${t.done?btn('task','记待办','tool','edit'):btn('startTrip','新建行程','tool','plus')}</section>`
  const endCard=`<section class="card"><div class="row"><h2>${icon('sun')}辛苦了</h2>${btn('tab:bill','看账单','text','bill')}</div>${depositNote(t)}<p class="sub">${tasks(t).some(task=>!task.done)?'还有答应客人的事，已经留在待办里。':'把还想逛的店或回程信息留给客人吧。'}</p></section>`
- return `${hero(t)}${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
+ return `<div class="trip-cover">${hero(t)}${t.done?'':walkSummary(t)}</div>${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
 }
 function meetingEditor(t){
  form('碰面细节',
@@ -410,6 +434,50 @@ function pickPlaces(t){
 }
 
 
+// 成品始终是 PNG。长按图片、下载文件、调用系统分享是三个独立动作。
+let previewUrl=''
+function releasePreview(){
+ if(previewUrl)URL.revokeObjectURL(previewUrl)
+ previewUrl=''
+}
+function pictureControls(){
+ return `<div class="picture-tools">
+  <p class="meta" role="status">正在生成图片…</p>
+  <div class="pair">${btn('savePng','下载 PNG','primary','download','disabled')}${btn('sharePng','系统分享','secondary','share','hidden')}</div>
+ </div>`
+}
+function presentPicture(canvas,filename,feature){
+ const controls=sheet.querySelector('.picture-tools')
+ const hint=controls.querySelector('.meta')
+ const download=controls.querySelector('[data-do=savePng]')
+ const share=controls.querySelector('[data-do=sharePng]')
+ canvas.toBlob(blob=>{
+  if(!canvas.isConnected||!sheet.open)return
+  if(!blob){hint.textContent='图片生成失败，请重新制作。';return}
+  const preview=new Image()
+  preview.className='preview-img'
+  preview.alt=canvas.getAttribute('aria-label')
+  preview.src=previewUrl=URL.createObjectURL(blob)
+  canvas.replaceWith(preview)
+  hint.textContent='长按上图，选择「保存图片」或「下载图片」。'
+  recordUse(feature)
+  download.disabled=false
+  download.onclick=()=>{
+   const link=document.createElement('a')
+   link.href=preview.src;link.download=filename
+   controls.append(link);link.click();link.remove()
+   hint.textContent='可在「下载内容」中查找 PNG。想存进相册，也可以长按上图。'
+  }
+  if(!navigator.canShare||!navigator.share||typeof File!=='function')return
+  const files=[new File([blob],filename,{type:'image/png'})]
+  try{if(!navigator.canShare({files}))return}catch{return}
+  share.hidden=false
+  share.onclick=async()=>{
+   try{await navigator.share({files})}
+   catch(error){if(error.name!=='AbortError')hint.textContent='当前浏览器无法分享图片，请长按图片保存或下载 PNG。'}
+  }
+ },'image/png')
+}
 function returnCard(){
  form('给客人的回程卡',`<p class="tip">填好目的地的当地名称，客人存一张图。没网络时也可以直接给司机或车站工作人员看。</p>
  <label>怎么回去<select name="how"><option value="train">公共交通 · 向站员问路</option><option value="taxi">打车 · 给司机看</option></select></label>`+
@@ -427,7 +495,8 @@ function showReturn(data){
  const phrase={zh:['请问去这里应该怎么坐车？','麻烦送我到这个地址，谢谢！'],ja:['ここへ行くには、どの電車に乗ればいいですか？','この目的地までお願いします。'],en:['How do I get here by public transport?','Please take me to this address. Thank you!']}[data.lang][train?0:1]
  const guide=train?'给车站工作人员看':'给出租车司机看'
  modal('回程卡',`<canvas id="backCard" class="preview-img" width="960" role="img" aria-label="${escapeText(guide+' '+data.place+' '+data.address+' '+phrase+' '+data.note)}"></canvas>
- <div class="pair">${btn('returnEdit','修改','plain','edit')}${btn('returnSave','保存图片','primary')}</div>
+ ${pictureControls()}
+ ${btn('returnEdit','修改回程卡','text wide','edit')}
  <div class="pair">${btn('returnCopy','复制文字','text','copy')}${btn('returnAddress','复制地址','text','pin')}</div><textarea id="addressText" readonly hidden>${escapeText([data.place,data.address].filter(Boolean).join(' '))}</textarea>
  <p class="meta">可以让客人拍下卡片，或把图片发给客人。</p>`)
  const canvas=get('#backCard'),ctx=canvas.getContext('2d')
@@ -460,15 +529,11 @@ function showReturn(data){
    for(const line of row.lines){ctx.fillText(line,64,offset);offset+=row.size*1.43}
    offset+=row.space
  }
- recordUse('returncard')
+ presentPicture(canvas,'回程卡.png','returncard')
  get('[data-do=returnEdit]').onclick=()=>{
     returnCard()
     const elems=sheet.querySelector('form').elements
     for(const key of Object.keys(data))elems[key].value=data[key]
- }
- get('[data-do=returnSave]').onclick=()=>{
-   const link=document.createElement('a')
-   link.href=canvas.toDataURL();link.download='回程卡.png';link.click()
  }
  get('[data-do=returnAddress]').onclick=()=>copyPlace([data.place,data.address].filter(Boolean).join(' '))
  get('[data-do=returnCopy]').onclick=()=>copyPreview('回程信息',[guide,data.place,data.address,phrase,data.note].filter(Boolean).join('\n'))
@@ -500,7 +565,7 @@ function plan(){
  <div class="layout"><div class="stack"><section class="card"><div class="row"><h2>${dayLabel(day)}</h2>${btn('today','回到今天','text')}</div> ${lines||(guestPast?`<div class="tip">回看以前的安排，需要先登录。${guestGuard('trips')}</div>`:'<p class="tip">这天空着。可以接单，也可以好好休息。</p>')}
  <div class="actionbar">${btn('newBlock','加私人安排','text','plus')}${btn('available','生成可约卡','secondary','cal')}</div></section></div>
  <div class="stack"><section class="card"><h2>${icon('leaf')}这周的节奏</h2><div class="strong">${weekly.length} 次陪同 · ${Math.floor(length/60)} 小时${length%60?length%60+' 分钟':''}</div><p class="sub calm">绿色圆点是行程，金色圆点是私人安排。生成可约卡时，只会显示你选的空闲时段。</p></section>
- <section class="card"><div class="row"><h2>${icon('heart')}我的介绍</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p></section></div></div>`
+ <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p></section></div></div>`
 }
 
 
@@ -619,6 +684,7 @@ const amountField=(title,key,value='',currency=trip()?.region.currency||db.regio
 const box=(title,key,value='',limit=200)=>`<label>${title}<textarea name="${key}" rows="3" maxlength="${limit}">${escapeText(value)}</textarea></label>`
 const timing=(from,to)=>`<div class="two">${field('开始','start',time(from),'time','required')}${field('结束','end',time(to),'time','required')}</div>`
 function modal(title,body){
+ releasePreview()
  sheet.innerHTML=`<div class="dialogtop row"><h2 id="sheetTitle">${title}</h2>${glyph('close','close','关闭')}</div><div class="inside">${body}</div>`
  if(!sheet.open)sheet.showModal()
  sheet.scrollTop=0
@@ -754,7 +820,7 @@ function stopEditor(t,i){
  ${btn('removeStop:'+i,'移除','plain')}</div>`:''
  form(current?'调整地点':'加一个地点',field('地点','title',current?.title||'','text','required maxlength="60"')+box('想做什么（写在行程单上）','text',current?.text||'',100)+variants,'保存',data=>{
   if(!data.title)return '请填上地点。'
-  if(current){if(current.title!==data.title)current.rest=false;Object.assign(current,data)}
+  if(current){if(current.title!==data.title){current.rest=false;current.done=false}Object.assign(current,data)}
   else t.stops.push(data)
   changed('路线已更新',false,'trip')
  })
@@ -793,13 +859,23 @@ function recordExtension(t){
 }
 
 
-function availability(){
+function profileFields({name,about}){
+ return field('公开昵称','name',name,'text','maxlength="14"')+box('介绍自己和擅长的事','about',about,86)
+}
+function availability(previous){
  const local=wall(db.region)
  const now=local.getUTCHours()*60+local.getUTCMinutes()
  const late=day===today()&&now>=780
  const date=day<today()||late?dayKey(when(today(),1)):day
- form('挑一个空闲时段',`<div class="tip">卡片只使用这个时段、服务内容和你的公开介绍，客人信息和私人安排不会出现。</div>`+
- field('日期','date',date,'date',`required min="${today()}"`)+timing(780,1020)+field('想提供的服务','kind','城市散步 · 购物陪同','text','required maxlength="20"'),'生成可约卡',data=>{
+ const info=previous||db.profile
+ const include=previous?!!previous.include:true
+ form('挑一个空闲时段',`<div class="tip">只展示你选的空档、服务和公开信息。客人信息和私人安排不会出现。</div>`+
+ field('日期','date',previous?.date||date,'date',`required min="${today()}"`)+
+ timing(previous?min(previous.start):780,previous?min(previous.end):1020)+
+ field('想提供的服务','kind',previous?.kind||'城市散步 · 购物陪同','text','required maxlength="20"')+
+ `<div class="public-info"><label class="check"><input name="include" type="checkbox" ${include?'checked':''}>在卡片和小红书配文中介绍我</label>
+ <details class="optional" ${info.name||info.about||!include?'':'open'}><summary>关于我 · ${escapeText(info.name)||'填写公开信息'}</summary>
+ <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`,'生成可约卡',data=>{
   if(data.date<today())return '请选择今天或以后的日期。'
   if(!data.kind)return '请填上想提供的服务。'
   const problem=checkHours(data.date,min(data.start),min(data.end))
@@ -807,33 +883,39 @@ function availability(){
   if(data.date===today()&&min(data.start)<wall(db.region).getUTCHours()*60+wall(db.region).getUTCMinutes())return '请选择还没开始的时段。'
   poster(data)
  })
+ const toggle=get('[name=include]'),details=get('.public-info details')
+ details.hidden=!toggle.checked
+ toggle.onchange=()=>{details.hidden=!toggle.checked;details.open=toggle.checked}
 }
 function poster(data){
  const date=data.date.slice(0,4)+'年'+dayLabel(data.date)
  const {city,zone}=db.region
- const {name,about}=db.profile
+ const {name='',about=''}=data.include?data:{}
  const text=Book.captions({city,zone,name,about,kind:data.kind,date,start:data.start,end:data.end})
  modal('我的可约卡',`<div class="poster-shelf">
- <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText(city+' '+data.kind+' '+date+' '+data.start+' – '+data.end)}"></canvas>
- ${btn('download','保存图片','primary wide','','disabled')}
- <p class="caption-note">想让更多人知道你哪天有空？挑一份配文，和卡片一起发到小红书或微信朋友圈吧。</p>
+ <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,date,data.start+' – '+data.end,name,about].filter(Boolean).join(' '))}"></canvas>
+ ${pictureControls()}
+ <div class="row caption-note"><strong>配文可编辑</strong>${btn('editPoster','修改卡片','text','edit')}</div>
  <div class="pair caption-pick">${btn('captionRed','小红书配文','secondary','edit')}${btn('captionFriends','朋友圈配文','secondary','chat')}</div>
- <div hidden id="captionBox"><textarea id="draft" rows="5" aria-label="可编辑配文"></textarea><div class="err" role="status"></div><div class="pair">${btn('copyDraft','复制配文','primary','copy')}</div></div>
- <p class="meta">也可以长按图片保存。不会自动发布，档期有变记得更新帖子。</p></div>`)
+ <div id="captionBox"><textarea id="draft" rows="7" aria-label="可编辑配文"></textarea><div class="err" role="status"></div><div class="pair">${btn('copyDraft','复制配文','primary','copy')}</div></div>
+ <p class="meta">切换平台会保留修改。重新生成卡片会更新配文，不会自动发布。</p></div>`)
  const canvas=get('#poster'),ctx=canvas.getContext('2d'),image=new Image()
  const drafts={...text}
  const editor=get('#draft')
  let current=''
  function choose(which){
-  if(current)drafts[current]=editor.value
+  const switching=!!current
+  if(switching)drafts[current]=editor.value
   current=which
-  get('#captionBox').hidden=false
   editor.value=drafts[which]
+  editor.rows=which==='red'?8:4
   get('#captionBox .err').textContent=''
   get('[data-do=captionRed]').setAttribute('aria-pressed',String(which==='red'))
   get('[data-do=captionFriends]').setAttribute('aria-pressed',String(which==='moments'))
-  get('#captionBox').scrollIntoView({block:'nearest'})
+  if(switching)get('#captionBox').scrollIntoView({block:'nearest'})
  }
+ choose('red')
+ get('[data-do=editPoster]').onclick=()=>availability(data)
  get('[data-do=captionRed]').onclick=()=>choose('red')
  get('[data-do=captionFriends]').onclick=()=>choose('moments')
  const feedback=get('#captionBox .err')
@@ -853,43 +935,47 @@ function poster(data){
  }
  function draw(){
   if(!canvas.isConnected)return
-  ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,1440)
+  const intro=about||'告诉我你想去的地方，我们一起商量怎么走。'
+  ctx.font='40px sans-serif'
+  const lines=[]
+  const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter():null
+  for(const paragraph of intro.split(/\s*\n\s*/)){
+   lines.push('')
+   const parts=segmenter?Array.from(segmenter.segment(paragraph),item=>item.segment):Array.from(paragraph)
+   for(const char of parts){
+    if(ctx.measureText(lines.at(-1)+char).width>936)lines.push('')
+    lines[lines.length-1]+=char
+   }
+  }
+  // 兼容早期备份里更长的介绍，不静默截断。
+  canvas.height=Math.max(1440,1180+lines.length*54)
+  ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,canvas.height)
   if(image.naturalWidth){
-   const scale=Math.max(1080/image.naturalWidth,525/image.naturalHeight)
+   const scale=Math.max(1080/image.naturalWidth,462/image.naturalHeight)
    const width=image.naturalWidth*scale,height=image.naturalHeight*scale
-   ctx.save();ctx.beginPath();ctx.rect(0,0,1080,525);ctx.clip()
-   ctx.drawImage(image,(1080-width)*.85,(525-height)/2,width,height)
+   ctx.save();ctx.beginPath();ctx.rect(0,0,1080,462);ctx.clip()
+   ctx.drawImage(image,(1080-width)*.85,(462-height)/2,width,height)
    ctx.restore()
   }
-  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,623,936)
-  ctx.font='bold 76px serif';ctx.fillText(data.kind,68,734,944)
-  ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,798,944,254,32);ctx.fill()
-  ctx.fillStyle='#143e36';ctx.font='500 45px sans-serif';ctx.fillText(date,111,882,855)
-  ctx.font='bold 72px sans-serif';ctx.fillText(data.start+' – '+data.end,106,990,536)
-  ctx.font='38px sans-serif';ctx.fillStyle='#516d60';ctx.textAlign='right';ctx.fillText(zone==='Asia/Tokyo'?'日本时间':city+'当地时间',967,985,300)
-  ctx.textAlign='left';ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText(name||'想去哪里，欢迎来聊聊。',72,1160,928)
-  ctx.font='38px sans-serif';ctx.fillStyle='#48655b'
-  const lines=['']
-  for(const char of about||(name?'想去哪里，欢迎来聊聊。':'提前说说喜欢的地方，我们一起商量路线。')){
-    if(char==='\n'||ctx.measureText(lines.at(-1)+char).width>913)lines.push('')
-    if(char!=='\n')lines[lines.length-1]+=char
+  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,550,936)
+  ctx.font='bold 76px serif'
+  const size=Math.min(76,Math.floor(76*944/ctx.measureText(data.kind).width))
+  ctx.font='bold '+size+'px serif';ctx.fillText(data.kind,68,654,944)
+  ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,718,944,244,32);ctx.fill()
+  ctx.fillStyle='#143e36';ctx.font='500 45px sans-serif';ctx.fillText(date,111,802,855)
+  ctx.font='bold 72px sans-serif';ctx.fillText(data.start+' – '+data.end,106,910,536)
+  ctx.font='38px sans-serif';ctx.fillStyle='#516d60';ctx.textAlign='right';ctx.fillText(zone==='Asia/Tokyo'?'日本时间':city+'当地时间',967,905,300)
+  ctx.textAlign='left'
+  if(name||about){
+   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,1030,184,74,37);ctx.fill()
+   ctx.fillStyle='#825223';ctx.font='600 38px sans-serif';ctx.fillText('关于我',102,1080)
+   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText(name,282,1084,730)
+  }else{
+   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText('想怎么逛？来聊聊吧。',72,1084)
   }
-  lines.slice(0,4).forEach((line,i)=>ctx.fillText(line+(i===3&&lines.length>4?'…':''),72,1230+i*54,935))
-  // 用真正的图片展示成品，方便在手机浏览器里长按保存。
-  const preview=new Image()
-  preview.className='preview-img'
-  preview.alt=canvas.getAttribute('aria-label')
-  preview.src=canvas.toDataURL('image/png')
-  canvas.replaceWith(preview)
-  recordUse('poster')
-  const download=get('[data-do=download]')
-  download.disabled=false
-  download.onclick=()=>{
-   const link=document.createElement('a')
-   link.download=city+'可约-'+data.date+'.png'
-   link.href=preview.src
-   link.click()
-  }
+  ctx.font='40px sans-serif';ctx.fillStyle='#48655b'
+  lines.forEach((line,i)=>ctx.fillText(line,72,1176+i*54,936))
+  presentPicture(canvas,city+'可约-'+data.date+'.png','poster')
  }
  image.onload=draw;image.onerror=draw;image.src=zone==='Asia/Tokyo'?'ginza.webp':'walk.webp'
 }
@@ -898,7 +984,7 @@ async function action(command){
  const [key,arg]=command.split(':')
  const i=Number(arg),t=trip()
  if(key==='reviewDeposits'&&account){reviewDeposits(arg);return}
- if(['account','login','register','logout','backup','import','move','readImport','retry','reload','region','feedback','myFeedback'].includes(key)){await accountAction(key);return}
+ if(['account','login','register','logout','backup','import','move','readImport','retry','reload','region','feedback','myFeedback','guestPrivacy'].includes(key)){await accountAction(key);return}
  if(key==='setFee'){setFee(t);return}
  if(key==='editDeposit'){editDeposit(t);return}
  if(key==='settle'){settleForm(t,arg);return}
@@ -943,6 +1029,20 @@ async function action(command){
    sheet.close();render();window.scrollTo(0,0);return
  }
  if(key==='meeting'){meetingEditor(t);return}
+ if(key==='jumpRoute'||key==='jumpTasks'){
+  const target=get(key==='jumpRoute'?'.route-card':'.memo')
+  target.scrollIntoView({block:'start'})
+  target.tabIndex=-1;target.focus({preventScroll:true})
+  return
+ }
+ if(key==='visited'&&t&&!t.done&&i>0&&t.stops[i]&&!t.stops[i].skip){
+  const stop=t.stops[i]
+  stop.done=!stop.done
+  save('trip');render()
+  get('[data-do="visited:'+i+'"]')?.focus({preventScroll:true})
+  tell(stop.done?'已标记到过，再点可撤销':'已撤销到过标记')
+  return
+ }
  if(key==='meetText'){meetText(t);return}
  if(key==='places'){pickPlaces(t);return}
  if(key==='safety'){safety(t);return}
@@ -989,7 +1089,7 @@ async function action(command){
  if(key==='removeStop'){confirmAction('移除地点？',t.stops[i].title,'移除',()=>{t.stops.splice(i,1);changed('',false,'trip')});return}
  if(['skip','later','earlier'].includes(key)){
    const stop=t.stops[i]
-   if(key==='skip')stop.skip=!stop.skip
+   if(key==='skip'){stop.skip=!stop.skip;stop.done=false}
    else {const pos=i+(key==='later'?1:-1);t.stops.splice(i,1);t.stops.splice(pos,0,stop)}
    changed('路线已更新',false,'trip');return
  }
@@ -1010,9 +1110,8 @@ async function action(command){
  }
  if(key==='parse'){parseChat();return}
  if(key==='available'){availability();return}
- if(key==='profile'){form('我的介绍',field('公开昵称','name',db.profile.name,'text','required maxlength="14"')+box('介绍自己和擅长的事','about',db.profile.about,86),'保存介绍',data=>{
-    if(!data.name)return '请填一个昵称。'
-    db.profile=data;changed('下次生成可约卡会用这份介绍')
+ if(key==='profile'){form('我的信息','<p class="tip">公开昵称会用于碰面信息。制作可约卡时可以临时改写或隐藏这份介绍。</p>'+profileFields(db.profile),'保存介绍',data=>{
+    db.profile=data;changed(data.name||data.about?'公开信息已更新':'已清空公开信息')
  });return}
  if(key==='entry'||key==='expense'||key==='own'){expenseEditor(t,key==='entry'?t.expenses[i].own:key==='own',i);return}
  if(key==='removeExpense'){confirmAction('移除这笔记录？','收支会随之重新计算。','确认移除',()=>{t.expenses.splice(i,1);changed('明细已更新',false,'bill')});return}
@@ -1044,6 +1143,7 @@ sheet.addEventListener('click',event=>{
 // 手机可能整晚停在同一页。日期变化时更新可见行程，保留正在填写的表单。
 document.addEventListener('visibilitychange',checkDay)
 sheet.addEventListener('close',checkDay)
+sheet.addEventListener('close',()=>{if(!sheet.open)releasePreview()})
 setInterval(checkDay,30000)
 boot()
 

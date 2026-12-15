@@ -155,6 +155,45 @@ test('可约配文区分两个渠道，不包含客人、账目或私人安排',
  }
  assert.match(captions.red,/#东京旅行/)
  assert.doesNotMatch(captions.moments,/#东京旅行/)
+ assert.match(captions.red,/旅行照/)
+ assert.ok(captions.moments.length<captions.red.length)
+})
+test('小红书按服务给出话题，朋友圈简短且不重复个人资料',()=>{
+ const info={city:'京都',zone:'Asia/Tokyo',date:'2026年12月19日  周六',start:'13:00',end:'17:00',kind:'购物陪同',name:'测试昵称',about:'喜欢逛旧书店'}
+ const {red,moments}=Book.captions(info)
+ assert.match(red,/^京都地陪｜12月19日可约/)
+ assert.match(red,/收藏夹/)
+ assert.match(red,/我是测试昵称/)
+ assert.match(red,/喜欢逛旧书店/)
+ assert.match(red,/#京都逛街/)
+ assert.doesNotMatch(moments,/#|测试昵称|旧书店/)
+ assert.equal(moments.split('\n').length,2)
+ assert.match(Book.captions({...info,kind:'接机'}).red,/行李/)
+})
+test('下一站略过碰面地点和备选，进度随手帖保留且可撤销',()=>{
+ const book=fixture(),t=book.trips[0]
+ assert.deepEqual(Book.routeProgress(t),{total:0,visited:0,next:-1})
+ t.stops.push({title:'备选',skip:true},{title:'地点甲'},{title:'地点乙',rest:true})
+ assert.deepEqual(Book.routeProgress(t),{total:2,visited:0,next:2})
+ t.stops[2].done=true
+ assert.deepEqual(Book.routeProgress(Book.read(book).trips[0]),{total:2,visited:1,next:3})
+ t.stops[3].done=true
+ assert.deepEqual(Book.routeProgress(t),{total:2,visited:2,next:-1})
+ assert.ok(!t.done)
+ t.stops[2].done=false
+ assert.equal(Book.routeProgress(t).next,2)
+})
+test('行程时间提示用当地日期和约定延长时间，不会自动结束行程',()=>{
+ const t={...fixture().trips[0],region:Book.japan,extras:[{minutes:30,money:0}]}
+ const phase=iso=>Book.tripPhase(t,Date.parse(iso+'Z'))
+ assert.equal(phase('2026-12-14T14:59'),'明天')
+ assert.equal(phase('2026-12-14T15:00'),'今天碰面')
+ assert.equal(phase('2026-12-15T03:29'),'约定时段内')
+ assert.equal(phase('2026-12-15T03:30'),'今天的行程')
+ assert.equal(phase('2026-12-15T15:00'),'过往行程')
+ assert.ok(!t.done)
+ t.done=true
+ assert.equal(phase('2026-12-15T15:00'),'已结束')
 })
 
 

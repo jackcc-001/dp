@@ -186,6 +186,37 @@ summary{cursor:pointer;min-height:44px;padding-top:10px;font-size:.94rem;color:v
 form>.pair{margin-top:16px}
 
 .hero.japan{background-image:url("ginza.webp")}
+.trip-cover{border-radius:24px;overflow:hidden;background:var(--green)}
+.trip-cover .hero{border-radius:0}
+.walk-summary{display:flex;align-items:center;gap:12px;color:white;padding:6px 26px}
+.walk-summary button{min-height:44px}
+.ahead{flex:1;min-width:0;justify-content:flex-start;gap:10px}
+.ahead-label{color:#c3e4d1;font-size:.85rem;flex-shrink:0}
+.ahead strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:1rem}
+.todo-link{padding-left:16px;position:relative}
+.todo-link:before{content:"";position:absolute;left:0;height:18px;border-left:1px solid #ffffff60}
+.route-card,.memo{scroll-margin-top:90px}
+.route-count{display:flex;align-items:center;gap:16px;color:var(--green);font-size:.87rem;margin:4px 0}
+.route-count progress{flex:1;min-width:0;height:8px;border:0;border-radius:6px;overflow:hidden;accent-color:var(--green);background:var(--sage)}
+.route-count progress::-webkit-progress-bar{background:var(--sage)}
+.route-count progress::-webkit-progress-value{background:var(--green);border-radius:6px}
+.route-card .timeline{margin-top:10px}
+.route-card .stop{grid-template-columns:44px minmax(0,1fr)}
+.route-card .stop .marker{width:44px;height:44px;margin:0}
+.route-card .stop:not(:last-child):after{left:21px;top:53px;bottom:-9px}
+.route-card .next-stop .marker{background:var(--green);color:white}
+.route-card .visited .marker{background:#eff3ed;color:var(--leaf)}
+.route-card .visited .where h3{color:var(--mute);font-weight:450}
+@media(max-width:760px){
+ .trip-cover{border-radius:18px}
+ .trip-cover .hero{min-height:168px;padding-block:15px}
+ .walk-summary{padding:4px 14px;gap:10px}
+ .ahead{gap:7px}
+ .ahead strong{font-size:.92rem}
+ .todo-link{padding-left:10px;font-size:.85rem;gap:4px}
+ .route-card,.memo{scroll-margin-top:72px}
+ .itinerary .route-card{grid-row:2}
+}
 #role{display:flex;gap:10px;align-items:center;flex-shrink:0}
 #role button.account{background:var(--green);border-color:var(--green);color:white}
 #role button.account:hover{background:#104d40}
@@ -328,6 +359,11 @@ nav[hidden]{display:none}
 .filter svg{height:14px;width:14px}
 .filter{gap:4px}
 .poster-shelf .preview-img{width:auto;max-width:100%;max-height:42dvh;margin:0 auto 15px;box-shadow:0 2px 9px #513a1414}
+.public-info{border-top:1px solid var(--edge);padding-top:6px}
+.public-info summary{color:var(--green);font-size:.9rem;cursor:pointer}
+img.preview-img{-webkit-touch-callout:default;user-select:auto}
+.picture-tools .meta{text-align:center;margin-bottom:10px}
+.picture-tools button{padding-inline:8px}
 .poster-shelf .meta{margin-top:12px}
 .caption-note{font-size:.94rem;color:var(--text);line-height:1.6;margin:16px 0 10px}
 .caption-pick .secondary{padding:10px 7px}
@@ -339,7 +375,7 @@ nav[hidden]{display:none}
 
 
 /* 反馈与手帖 */
-.foot-actions{display:flex;gap:16px;align-items:center;justify-content:center}
+.foot-actions{display:flex;flex-wrap:wrap;gap:0 12px;align-items:center;justify-content:center}
 .foot-actions button{min-height:42px;gap:5px}
 .foot-actions svg{width:16px}
 footer.wrap{column-gap:16px}

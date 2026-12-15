@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>带路手帖 · 运营后台</title>
 <link rel="icon" href="/leaf.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./panel.css?v=33">
-<script src="./panel.js?v=33" defer></script>
+<link rel="stylesheet" href="./panel.css?v=331">
+<script src="./panel.js?v=331" defer></script>
 </head>
 <body>
 <header>
@@ -49,9 +49,14 @@
   <dl class="card stats">
    <div><dt><i data-icon="people"></i>累计注册</dt><dd id="total"></dd></div>
    <div><dt><i data-icon="plus"></i>今日注册</dt><dd id="newToday"></dd></div>
-   <div><dt><i data-icon="sun"></i>今日活跃</dt><dd id="activeToday"></dd></div>
-   <div><dt><i data-icon="week"></i>近 7 天活跃</dt><dd id="activeWeek"></dd></div>
+   <div><dt><i data-icon="sun"></i>今日活跃账号</dt><dd id="activeToday"></dd></div>
+   <div><dt><i data-icon="week"></i>近 7 天活跃账号</dt><dd id="activeWeek"></dd></div>
   </dl>
+  <section class="card visitors">
+   <div class="row between"><h2><i data-icon="people"></i>访客实际使用</h2><span class="tag" id="guestToday"></span></div>
+   <dl id="guestWeek" aria-label="近七天每天用过功能的访客浏览器数"></dl>
+   <p class="note">按日本日期统计未登录时用过功能的浏览器。只打开不计，同一天只计一次，可关闭。不跨天跟踪，也不计入账号留存。</p>
+  </section>
   <section class="card returns">
    <div class="row between"><h2><i data-icon="loop"></i>注册后，还有多少人回来？</h2><span class="tag">近 30 天注册</span></div>
    <div class="periods" id="retention"></div>
@@ -65,7 +70,7 @@
   </section>
   <div class="charts">
    <section class="card">
-    <div class="row between"><h2><i data-icon="chart"></i>每日趋势</h2><span class="sub">近 14 天</span></div>
+    <div class="row between"><h2><i data-icon="chart"></i>账号每日趋势</h2><span class="sub">近 14 天</span></div>
     <div id="trend"></div>
    </section>
    <section class="card">
@@ -74,7 +79,7 @@
     <p class="note">同一人多次使用同一个功能，只统计一次。</p>
    </section>
   </div>
-  <p class="note foot">仅统计登录账号，按日本时间计算。概览不展示客人资料、路线或账单明细。</p>
+  <p class="note foot">除访客栏外均统计登录账号。访客浏览器与账号可能重叠，请勿相加。概览不展示客人资料、路线或账单明细。</p>
  </section>
  <section id="messages" hidden>
   <div class="heading">

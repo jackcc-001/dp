@@ -113,6 +113,32 @@ test('手机手帖与运营后台联调',async t=>{
     assert.doesNotMatch(JSON.stringify(output),/绝不进入|手帖测试|password|username|user_id|profile/)
     assert.equal((await db.query("SELECT count(*)::int AS qty FROM activity WHERE feature='trip'"))[0].qty,1)
   })
+  await t.test('访客按天去重并清除旧摘要，仅返回数量，账号活跃与留存不变',async()=>{
+    const before=await requestAdmin('overview',null,admin)
+    const day=before.today,token=randomBytes(16).toString('hex')
+    assert.equal(before.trend.at(-1).guests,0)
+    await request('guest-use',{day,token},member,409)
+    await request('guest-use',{day,token},'',403,'https://other.invalid')
+    await request('guest-use',{day,token,feature:'trip'},'',400)
+    await request('guest-use',{day,token:'private'},'',400)
+    await request('guest-use',{day:'2001-01-01',token},'',400)
+    await db.query("INSERT INTO guest_seen VALUES ($1::date-1,'expired')",[day])
+    await db.query('INSERT INTO guest_daily VALUES ($1::date-1,9),($1::date-35,1)',[day])
+    const responses=await Promise.all([token,token,randomBytes(16).toString('hex')].map(value=>
+      request('guest-use',{day,token:value})))
+    for(const result of responses)assert.deepEqual(result,{ok:true,cookie:undefined})
+    const seen=await db.query('SELECT digest FROM guest_seen')
+    assert.equal(seen.length,2)
+    for(const row of seen){
+      assert.match(row.digest,/^[0-9a-f]{64}$/)
+      assert.ok(!row.digest.includes(token))
+    }
+    assert.equal((await db.query('SELECT day FROM guest_daily')).length,2)
+    const after=await requestAdmin('overview',null,admin)
+    before.trend.at(-1).guests=2
+    before.trend.at(-2).guests=9
+    assert.deepEqual(after,before)
+  })
   await t.test('访客和账号反馈、处理状态、回复、并发冲突及账号隔离',async()=>{
     const feedback={category:'idea',message:'希望回程卡可以加一行备注。'}
     await request('feedback',{...feedback,member:true},'',401)

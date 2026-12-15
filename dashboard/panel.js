@@ -115,6 +115,9 @@ function measure(title,total,value,key){
 function renderOverview(data){
  for(const id of ['total','newToday','activeToday','activeWeek'])get(id).textContent=count(data[id])
  get('date').textContent=data.today.replaceAll('-','.')+' · 日本时间'
+ get('guestToday').textContent='今日 '+count(data.trend.at(-1).guests)+' 个浏览器'
+ get('guestWeek').innerHTML=data.trend.slice(-7).map(row=>`
+  <div><dt>${shortDate(row.day)}</dt><dd>${count(row.guests)}</dd></div>`).join('')
  get('pending').hidden=!data.pending
  get('pending').textContent=data.pending>99?'99+':count(data.pending)
  get('pending').setAttribute('aria-label',count(data.pending)+' 条待处理')
