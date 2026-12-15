@@ -32,6 +32,9 @@
 .card-chips button{font-size:.86rem;min-height:39px;border-radius:12px;gap:4px;border:1px solid var(--edge);color:#496257;font-weight:450}
 .card-chips [aria-pressed=true]{background:var(--sage);color:var(--green);border-color:var(--leaf);font-weight:600}
 .card-chips [aria-pressed=true]:before{content:'✓';font-size:.75rem}
+.intro-fields .card-chips button{border-radius:22px}
+.intro-fields .card-chips [aria-pressed=true]{background:var(--soft);color:var(--gold);border-color:#c99859}
+.intro-fields .card-chips [aria-pressed=true]:before{content:none}
 .public-info .fields,.card-chips,.intro-fields textarea{scroll-margin-bottom:76px}
 .public-info .fields{padding-top:4px}
 .service-fields label{font-weight:400}

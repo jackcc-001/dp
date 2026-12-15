@@ -61,6 +61,19 @@ textarea{resize:vertical}
 .stats>div+div{border-left:1px solid var(--border)}
 dd{font-size:2.05rem;line-height:1.25;font-weight:630;letter-spacing:-.025em;margin:7px 0 0}
 .stats>div:first-child dd{color:var(--green)}
+.stats button{font:inherit;letter-spacing:inherit;width:100%;justify-content:space-between;min-height:36px}
+.stats button i{color:var(--green)}
+.member-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:5px;gap:4px;border-radius:16px;background:#e9efe8;margin-bottom:16px}
+.member-filters button{border-radius:11px;color:#52695e}
+.member-filters [aria-pressed=true]{background:var(--green);color:white}
+.member-list .note{margin-top:10px}
+#memberTable{margin-top:18px;font-size:.91rem;table-layout:fixed}
+#memberTable thead th{color:var(--faint);font-weight:500;font-size:.85rem}
+#memberTable th:first-child{width:28%}
+#memberTable td,#memberTable th{padding:13px 3px}
+#memberTable tbody th{color:var(--green);font-weight:600}
+#memberTable tbody tr:last-child>*{border:0}
+#memberPaging{margin-top:16px;gap:12px;justify-content:center}
 .visitors{margin-bottom:18px}
 .visitors .between{flex-wrap:wrap;gap:8px}
 #guestWeek{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));margin:14px 0 10px;gap:2px}
@@ -151,10 +164,13 @@ dialog .note{margin-top:8px}
  .primary:hover{background:#134936}
  nav button:hover,.back:hover{color:#26785f}
 }
+@media(max-width:950px){
+ nav{gap:8px}
+ nav button{font-size:.94rem}
+}
 @media(max-width:860px){
  .wrap{width:95%}
- nav{gap:9px}
- nav button{font-size:.94rem}
+ nav i[data-icon]{display:none}
  .quiet{padding-inline:8px}
  .card:not(.login){padding:18px}
  .stats.card{padding:18px 0}
@@ -173,6 +189,15 @@ dialog .note{margin-top:8px}
  .quiet{font-size:.87rem;padding:8px}
  nav{order:3;width:100%;position:static;transform:none;gap:4px;height:49px}
  nav button{flex:1;font-size:.96rem}
+ .member-filters{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;margin-bottom:12px}
+ .member-filters button{font-size:.85rem}
+ #memberTable,#memberTable tbody{display:block}
+ #memberTable thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ #memberTable tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;text-align:left;border-top:1px solid var(--border);padding:14px 0}
+ #memberTable tbody tr:last-child{padding-bottom:0}
+ #memberTable tbody th:first-child{grid-column:1/-1;width:100%;font-size:1.02rem}
+ #memberTable tbody th,#memberTable tbody td{padding:0;border:0}
+ #memberTable td:before{content:attr(data-label);display:block;color:var(--faint);font-size:.77rem}
  h1{font-size:1.72rem}
  h2{font-size:1.05rem}
  .heading{margin:19px 0 14px}
@@ -210,6 +235,10 @@ dialog .note{margin-top:8px}
  #analysis table{font-size:.77rem}
 }
 @media(max-width:365px){
+ nav button{font-size:.81rem;gap:2px}
+ .member-filters button{font-size:.78rem}
+ #memberPaging{gap:8px}
+ #memberPaging button{padding-inline:8px}
  .wrap{padding-inline:11px}
  .quiet{padding-inline:6px;gap:4px}
  .heading{display:grid;gap:5px}

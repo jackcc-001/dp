@@ -10,7 +10,7 @@ if(channel)channel.onmessage=()=>{
 let account='',revision=0,syncError='',dirty=false,saving=false
 let storageOk=true,guestError=false,guestConflict=false,guestSnapshot=null,db
 const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
-const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。统计不含行程内容、地点、报价或账单明细。'
+const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
 
@@ -197,8 +197,8 @@ function loginForm(register=false,destination=''){
  const label=register?'创建账号':'登录'
  modal(label,`<form><div class="fields"><div class="tip">${register?'创建后会得到一本空白手帖。访客记录由你选择是否导入。':'登录后可在不同设备上查看自己的行程和账单。'}</div>
  ${field('用户名','username','','text','required minlength="3" maxlength="32" autocomplete="username" autocapitalize="off" placeholder="3–32 个字，可用中文"')}
- ${field('密码','password','','password',`required minlength="12" maxlength="128" autocomplete="${register?'new':'current'}-password" placeholder="至少 12 位"`)}
- ${register?field('再输一次密码','repeat','','password','required autocomplete="new-password"')+'<p class="meta">请妥善保存密码，暂未开通找回功能。</p>':''}
+ ${field('密码','password','','password',`required minlength="8" maxlength="128" autocomplete="${register?'new':'current'}-password" placeholder="至少 8 位"`)}
+ ${register?field('再输一次密码','repeat','','password','required minlength="8" maxlength="128" autocomplete="new-password"')+'<p class="meta">请妥善保存密码，暂未开通找回功能。</p>':''}
  <p class="meta">${statisticsNotice}</p>
  </div><div class="err" role="alert"></div><div class="pair">${btn(destination?(register?'historyLogin:':'historyRegister:')+destination:(register?'login':'register'),register?'已有账号':'注册账号','plain')}<button type="submit" class="primary">${label}</button></div></form>`)
  const formNode=sheet.querySelector('form')

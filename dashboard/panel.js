@@ -23,13 +23,14 @@ const names={
  trip_create:'新建行程',schedule_view:'主动查档期',reply_copy:'复制档期回复',reuse:'复用路线建单',month_report:'查看月报',favorite:'收藏地点'
 }
 const stepNames={trip_start:'新建行程',poster_start:'制作可约卡',reply_start:'复制档期回复'}
-const sections={home:'overview',insights:'analysis',inbox:'messages'}
+const sections={home:'overview',accounts:'members',insights:'analysis',inbox:'messages'}
 const escapeText=text=>String(text??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
 const count=value=>Number(value).toLocaleString('zh-CN')
 const shortDate=day=>Number(day.slice(5,7))+'/'+Number(day.slice(8,10))
 const formatTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const source=item=>(item.member?'登录用户':'访客')+' · '+formatTime.format(new Date(item.createdAt))
 let filter='all',page=1,editing=null,busy=false,timer
+let memberFilter='all',memberPage=1,memberMore=false
 
 function icon(name,size=19){
  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="${symbols[name]}"/></svg>`
@@ -64,6 +65,10 @@ function showLogin(message=''){
  get('password').value=''
  get('loginError').textContent=message
  get('letters').replaceChildren()
+ get('memberRows').replaceChildren()
+ memberFilter='all'
+ memberPage=1
+ memberMore=false
  get('original').textContent=''
  get('reply').value=''
  editing=null
@@ -72,6 +77,7 @@ function showLogin(message=''){
 }
 
 function showPage(current){
+ if(current!=='accounts')get('memberRows').replaceChildren()
  get('signIn').hidden=get('area').hidden=true
  get('actions').hidden=get('tabs').hidden=false
  for(const [tab,section] of Object.entries(sections)){
@@ -105,6 +111,8 @@ async function run(task,initial=false){
   buttons.forEach(button=>button.disabled=false)
   get('prev').disabled=page<=1
   get('next').disabled=get('next').dataset.more!=='true'
+  get('memberPrev').disabled=memberPage<=1
+  get('memberNext').disabled=!memberMore
   get('loading').hidden=true
   document.body.removeAttribute('aria-busy')
   busy=false
@@ -229,6 +237,35 @@ async function analysis(){
  showPage('insights')
 }
 
+// 仅在管理员主动查看时读取当前页，离开该页就清除用户名。
+async function members(status=memberFilter,number=memberPage){
+ const result=await api(`members?status=${status}&page=${number}`)
+ if(number>1&&!result.items.length)return members(status,1)
+ memberFilter=status
+ memberPage=result.page
+ memberMore=result.hasMore
+ for(const button of document.querySelectorAll('.member-filters button')){
+  const selected=button.dataset.members===status
+  button.setAttribute('aria-pressed',String(selected))
+  if(selected)get('memberTitle').textContent=status==='repeat'?'近 7 天多日使用':button.textContent
+ }
+ get('memberDate').textContent=result.today.replaceAll('-','.')+' · 日本时间'
+ get('memberTotal').textContent='共 '+count(result.total)+' 人'
+ get('memberEmpty').hidden=!!result.items.length
+ get('memberTable').hidden=!result.items.length
+ get('memberRows').innerHTML=result.items.map(item=>`
+  <tr>
+   <th scope="row" dir="auto">${escapeText(item.username)}</th>
+   <td data-label="注册日">${escapeText(item.registeredOn)}</td>
+   <td data-label="最近活跃日">${escapeText(item.lastActive||'暂无记录')}</td>
+   <td data-label="近 7 天实际使用">${count(item.usedWeek)} 天</td>
+   <td data-label="近 30 天实际使用">${count(item.usedMonth)} 天</td>
+  </tr>`).join('')
+ get('memberPage').textContent='第 '+count(memberPage)+' 页'
+ get('memberPaging').hidden=memberPage===1&&!memberMore
+ showPage('accounts')
+}
+
 async function inbox(status=filter,number=page){
  const result=await api(`feedback?status=${status}&page=${number}`)
  if(number>1&&!result.items.length)return inbox(status,number-1)
@@ -275,12 +312,20 @@ get('login').onsubmit=event=>{
 }
 get('logout').onclick=()=>run(async()=>{await api('logout',{});showLogin();tell('已退出后台')})
 get('home').onclick=()=>run(overview)
+get('accounts').onclick=()=>run(()=>members('all',1))
+for(const button of document.querySelectorAll('[data-members]'))button.onclick=()=>run(()=>members(button.dataset.members,1))
+function changeMemberPage(number){
+ run(async()=>{await members(memberFilter,number);window.scrollTo(0,0)})
+}
+get('memberPrev').onclick=()=>changeMemberPage(memberPage-1)
+get('memberNext').onclick=()=>changeMemberPage(memberPage+1)
 get('insights').onclick=()=>run(analysis)
 get('inbox').onclick=()=>run(()=>inbox())
 get('refresh').onclick=()=>run(async()=>{
  const inMessages=!get('messages').hidden
  renderOverview(await api('overview'))
  if(inMessages)await inbox()
+ else if(!get('members').hidden)await members()
  else if(!get('analysis').hidden)await analysis()
  tell('已刷新')
 })

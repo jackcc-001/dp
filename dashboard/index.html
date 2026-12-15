@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>带路手帖 · 运营后台</title>
 <link rel="icon" href="/leaf.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./panel.css?v=340">
-<script src="./panel.js?v=340" defer></script>
+<link rel="stylesheet" href="./panel.css?v=345">
+<script src="./panel.js?v=345" defer></script>
 </head>
 <body>
 <header>
@@ -17,6 +17,7 @@
   <span id="area">运营后台</span>
   <nav id="tabs" aria-label="后台导航" hidden>
    <button id="home" aria-current="page"><i data-icon="chart"></i>使用概览</button>
+   <button id="accounts"><i data-icon="people"></i>用户明细</button>
    <button id="insights"><i data-icon="loop"></i>留存分析</button>
    <button id="inbox"><i data-icon="mail"></i>意见反馈 <span id="pending" hidden></span></button>
   </nav>
@@ -48,10 +49,10 @@
    <p class="sub" id="date"></p>
   </div>
   <dl class="card stats">
-   <div><dt><i data-icon="people"></i>累计注册</dt><dd id="total"></dd></div>
-   <div><dt><i data-icon="plus"></i>今日注册</dt><dd id="newToday"></dd></div>
-   <div><dt><i data-icon="sun"></i>今日活跃账号</dt><dd id="activeToday"></dd></div>
-   <div><dt><i data-icon="week"></i>近 7 天活跃账号</dt><dd id="activeWeek"></dd></div>
+   <div><dt><i data-icon="people"></i>累计注册</dt><dd><button data-members="all" aria-label="查看全部注册用户"><span id="total"></span><i data-icon="right"></i></button></dd></div>
+   <div><dt><i data-icon="plus"></i>今日注册</dt><dd><button data-members="new" aria-label="查看今日注册用户"><span id="newToday"></span><i data-icon="right"></i></button></dd></div>
+   <div><dt><i data-icon="sun"></i>今日活跃账号</dt><dd><button data-members="today" aria-label="查看今日活跃用户"><span id="activeToday"></span><i data-icon="right"></i></button></dd></div>
+   <div><dt><i data-icon="week"></i>近 7 天活跃账号</dt><dd><button data-members="week" aria-label="查看近七天活跃用户"><span id="activeWeek"></span><i data-icon="right"></i></button></dd></div>
   </dl>
   <section class="card visitors">
    <div class="row between"><h2><i data-icon="people"></i>访客实际使用</h2><span class="tag" id="guestToday"></span></div>
@@ -81,6 +82,38 @@
    </section>
   </div>
   <p class="note foot">除访客栏外均统计登录账号。访客浏览器与账号可能重叠，请勿相加。概览不展示客人资料、路线或账单明细。</p>
+ </section>
+ <section id="members" hidden>
+  <div class="heading">
+   <h1>用户明细</h1>
+   <p class="sub" id="memberDate"></p>
+  </div>
+  <div class="member-filters" role="group" aria-label="筛选注册和活跃用户">
+   <button data-members="all" aria-pressed="true">全部注册</button>
+   <button data-members="new" aria-pressed="false">今日注册</button>
+   <button data-members="today" aria-pressed="false">今日活跃</button>
+   <button data-members="week" aria-pressed="false">近 7 天活跃</button>
+   <button data-members="used" aria-pressed="false">近 7 天使用</button>
+   <button data-members="repeat" aria-pressed="false">多日使用</button>
+  </div>
+  <section class="card member-list">
+   <div class="row between">
+    <h2 id="memberTitle">全部注册</h2>
+    <span class="tag" role="status" id="memberTotal"></span>
+   </div>
+   <p class="note">登录或打开手帖算活跃。实际使用按天去重，只查看档期或打开表单不计入。多日使用指近 7 天内至少用了 2 天。</p>
+   <table aria-label="账号注册与活跃明细" id="memberTable">
+    <thead><tr><th>登录用户名</th><th>注册日</th><th>最近活跃日</th><th>近 7 天实际使用</th><th>近 30 天实际使用</th></tr></thead>
+    <tbody id="memberRows"></tbody>
+   </table>
+   <p id="memberEmpty" class="empty" hidden>这个范围内还没有账号。</p>
+   <div class="row" id="memberPaging" hidden>
+    <button class="outline" id="memberPrev"><i data-icon="left"></i>上一页</button>
+    <span class="sub" id="memberPage"></span>
+    <button class="outline" id="memberNext">下一页<i data-icon="right"></i></button>
+   </div>
+  </section>
+  <p class="note foot">仅显示注册账号。最近活跃日可查近 35 天，超出范围显示「暂无记录」。所有日期按日本时间计算，近 7 天和近 30 天都含今天。</p>
  </section>
  <section id="analysis" hidden>
   <div class="heading">

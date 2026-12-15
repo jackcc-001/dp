@@ -1011,11 +1011,11 @@ function recordExtension(t){
 
 
 function cardChoices(key,title,more,selected){
- const {services}=CardOptions
- const expanded=services.slice(6).some(service=>selected.includes(service))
+ const choices=key==='about'?CardOptions.styles:CardOptions.services
+ const expanded=choices.slice(6).some(name=>selected.includes(name))
  return `<div class="card-choices" data-choices="${key}">
   <div class="row"><span>${title}</span><button type="button" class="text" aria-controls="${key}Options" aria-expanded="${expanded}" data-more="${more}">${expanded?'收起':more}</button></div>
-  <div class="card-chips" id="${key}Options" role="group" aria-label="${title}">${services.map((name,i)=>`<button type="button" aria-label="${name}" aria-pressed="${selected.includes(name)}" ${i>=6&&!expanded?'hidden':''}>${name}</button>`).join('')}</div>
+  <div class="card-chips" id="${key}Options" role="group" aria-label="${title}">${choices.map((name,i)=>`<button type="button" aria-label="${name}" aria-pressed="${selected.includes(name)}" ${i>=6&&!expanded?'hidden':''}>${name}</button>`).join('')}</div>
  </div>`
 }
 function wireChoices(node,key,apply){
@@ -1063,17 +1063,17 @@ function wireServices(node,error){
 }
 function profileFields({name,about}){
  return field('公开昵称','name',name,'text','maxlength="14"')+`<div class="intro-fields">
-  <div class="row"><label for="profileAbout">介绍自己和擅长的事</label>
+  <div class="row"><label for="profileAbout">自我介绍和兴趣爱好</label>
    <button type="button" class="text" id="undoIntro" hidden>恢复原文</button></div>
-  <textarea id="profileAbout" name="about" rows="4" maxlength="86" placeholder="写下你的陪同风格，或选下方模板">${escapeText(about)}</textarea>
-  ${cardChoices('about','点选模板，可直接修改','更多模板',CardOptions.matchedIntro(about))}
+  <textarea id="profileAbout" name="about" rows="4" maxlength="86" placeholder="你是什么性格？休息时喜欢做什么？">${escapeText(about)}</textarea>
+  ${cardChoices('about','选一段像你的介绍，可修改','更多模板',CardOptions.matchedIntro(about))}
  </div>`
 }
 function wireProfile(node,original){
  const input=node.elements.about,undo=node.querySelector('#undoIntro')
- const refresh=wireChoices(node,'about',service=>{
+ const refresh=wireChoices(node,'about',style=>{
   if(original===undefined||!CardOptions.matchedIntro(input.value).length)original=input.value
-  input.value=CardOptions.intros[service]
+  input.value=CardOptions.intros[style]
   update()
  })
  function update(){

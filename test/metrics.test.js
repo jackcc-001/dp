@@ -5,13 +5,68 @@ const assert = require('node:assert/strict')
 const { randomUUID, randomBytes } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { PGlite } = require('@electric-sql/pglite')
-const { overview, features, analysis } = require('../lib/metrics')
+const { overview, features, analysis, members } = require('../lib/metrics')
 const { init } = require('../scripts/init')
 const { createHandler } = require('../lib/service')
 const { context: authContext } = require('../lib/auth')
 
 const completed = ['trip', 'schedule', 'bill', 'poster', 'returncard', 'share',
   'trip_create', 'reply_copy', 'reuse', 'month_report', 'favorite']
+
+test('账号明细按日本日期计算实际使用天数，筛选与翻页共用同一统计口径', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const query = async (sql, params) => (await db.query(sql, params)).rows
+  const today = '2026-01-02'
+  const list = (status='all',page=1) => members(query,today,status,page)
+  await db.exec(`
+    SET TIME ZONE 'America/New_York';
+    CREATE TABLE users (id uuid PRIMARY KEY, username text NOT NULL UNIQUE, registered_on date NOT NULL);
+    CREATE TABLE activity (user_id uuid, day date, feature text, PRIMARY KEY(user_id, day, feature));
+  `)
+  assert.deepEqual(await list(),{today,status:'all',page:1,total:0,hasMore:false,items:[]})
+  async function member(username, offset, events) {
+    const id = randomUUID()
+    await query('INSERT INTO users VALUES ($1, $2, $3::date + $4::int)',[id,username,today,offset])
+    for(const [day,feature] of events){
+      await query('INSERT INTO activity VALUES ($1, $2::date + $3::int, $4)',[id,today,day,feature])
+    }
+  }
+  await member('new',0,[[0,'open']])
+  await member('regular',-40,[[-30,'bill'],[-29,'poster'],[-7,'share'],[-6,'trip'],[-6,'trip_create'],
+    [-2,'schedule_view'],[-1,'reply_copy'],[0,'poster_start'],[1,'trip']])
+  await member('once',-10,[[-6,'trip'],[-6,'bill']])
+  await member('future',1,[[1,'trip']])
+  await member('inactive',-41,[[-35,'open']])
+  await member('older',-42,[[-34,'bill']])
+  const all = await list()
+  assert.equal(all.total,5)
+  assert.deepEqual(all.items.map(row=>row.username),['new','once','regular','inactive','older'])
+  const byName = name => all.items.find(row=>row.username===name)
+  assert.deepEqual(byName('regular'),{
+    username:'regular',registeredOn:'2025-11-23',lastActive:today,usedWeek:2,usedMonth:4
+  })
+  assert.equal(byName('new').usedMonth,0)
+  assert.equal(byName('once').usedWeek,1)
+  assert.equal(byName('inactive').lastActive,null)
+  assert.equal(byName('older').lastActive,'2025-11-29')
+  assert.equal(byName('older').usedMonth,0)
+  for(const [status,names] of Object.entries({
+    new:['new'], today:['new','regular'], week:['new','regular','once'], used:['regular','once'], repeat:['regular']
+  })){
+    const filtered = await list(status)
+    assert.equal(filtered.total,names.length)
+    assert.deepEqual(filtered.items.map(row=>row.username),names)
+  }
+  for(let i=0;i<10;i++)await member('guest'+i,0,[[0,'open']])
+  const first=await list('new'), second=await list('new',2)
+  assert.equal(first.total,11)
+  assert.equal(first.items.length,10)
+  assert.equal(first.hasMore,true)
+  assert.equal(second.hasMore,false)
+  assert.deepEqual(second.items,[byName('new')])
+  assert.deepEqual(await list('new',3),{today,status:'new',page:3,total:11,hasMore:false,items:[]})
+})
 
 test('运营统计按日本自然日和账号去重', async context => {
   const database = new PGlite()

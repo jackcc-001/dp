@@ -6,7 +6,7 @@ const {randomBytes} = require('node:crypto')
 const {start} = require('../scripts/dev')
 const {init} = require('../scripts/init')
 const {createHandler} = require('../lib/service')
-const {context} = require('../lib/auth')
+const {context, adminReady} = require('../lib/auth')
 
 function randomPassword() {return randomBytes(18).toString('hex')}
 test('手机手帖与运营后台联调',async t=>{
@@ -25,8 +25,8 @@ test('手机手帖与运营后台联调',async t=>{
     assert.match(response.headers.get('cache-control'),/no-store/)
     return {...body,cookie:response.headers.get('set-cookie')?.split(';')[0]}
   }
-  const alice={username:'手帖测试甲',password:randomPassword()}
-  const bob={username:'手帖测试乙',password:randomPassword()}
+  const alice={username:'手帖测试甲',password:randomBytes(64).toString('hex')}
+  const bob={username:'手帖测试乙',password:randomPassword().slice(0,8)}
   let member,other,admin,book
   await t.test('页面与后台分开，数据源文件不在静态目录中',async()=>{
     const home=await (await fetch(origin)).text()
@@ -38,7 +38,21 @@ test('手机手帖与运营后台联调',async t=>{
     await requestAdmin('overview',null,'',401)
     await request('activity',{feature:'open'},'',401)
     await request('register',alice,'',403,'https://other.invalid')
-    await request('register',{...alice,password:'short'},'',400)
+  })
+  await t.test('注册和登录都接受 8 到 128 位密码，管理员密码仍至少 24 位',async()=>{
+    for (const action of ['register','login']) {
+      for (const password of [bob.password.slice(0,7),'a'.repeat(129)]) {
+        const result=await request(action,{...bob,password},'',400)
+        assert.match(result.error,/8 到 128 位/)
+      }
+    }
+    assert.equal(adminReady(adminPassword.slice(0,23)),false)
+    assert.equal(adminReady(adminPassword.slice(0,24)),true)
+    const first=await request('register',bob)
+    await request('logout',{},first.cookie)
+    const again=await request('login',bob)
+    assert.equal(again.account,bob.username)
+    other=again.cookie
   })
   await t.test('桌面应用从公开首页打开，安装清单、脚本和 PNG 图标正确提供',async()=>{
     const home=await (await fetch(origin)).text()
@@ -100,7 +114,6 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(book.trips.length,0)
     await request('register',alice,'',409)
     await request('login',{...alice,password:bob.password},'',401)
-    other=(await request('register',bob)).cookie
     await requestAdmin('overview',null,member,401)
     await requestAdmin('feedback',null,member,401)
     await requestAdmin('update',{},member,401)
@@ -199,7 +212,7 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(saved.book.trips[0].billedMinutes,210)
     assert.equal(saved.book.trips[0].hourlyRate,100)
   })
-  await t.test('运营端只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
+  await t.test('运营概览只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
     admin=(await requestAdmin('login',{password:adminPassword})).cookie
     assert.equal((await request('session',null,admin)).account,null)
     await request('activity',{feature:'trip',note:'私密资料'},member,400)
@@ -214,6 +227,29 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(output.retention[0].eligible,0)
     assert.doesNotMatch(JSON.stringify(output),/绝不进入|手帖测试|password|username|user_id|profile/)
     assert.equal((await db.query("SELECT count(*)::int AS qty FROM activity WHERE feature='trip'"))[0].qty,1)
+  })
+  await t.test('账号明细仅管理员可读，按需提供登录名、日期和使用天数',async()=>{
+    await requestAdmin('members',null,'',401)
+    await requestAdmin('members',null,member,401)
+    await request('members',null,admin,404)
+    await requestAdmin('members',{},admin,404)
+    for(const search of ['status=other','status=all&status=new','page=','page=0','page=-1','page=1.5','page=1e2','page=1000001','page=1&page=2']){
+      await requestAdmin('members?'+search,null,admin,400)
+    }
+    const result=await requestAdmin('members',null,admin)
+    assert.equal(result.total,2)
+    assert.equal(result.status,'all')
+    assert.equal(result.page,1)
+    assert.equal(result.hasMore,false)
+    for(const [username,used] of [[alice.username,1],[bob.username,0]]){
+      assert.deepEqual(result.items.find(row=>row.username===username),{
+        username,registeredOn:result.today,lastActive:result.today,usedWeek:used,usedMonth:used
+      })
+    }
+    const filtered=await requestAdmin('members?status=used&page=1',null,admin)
+    assert.equal(filtered.total,1)
+    assert.deepEqual(filtered.items.map(row=>row.username),[alice.username])
+    assert.doesNotMatch(JSON.stringify(result),/绝不进入|password|profile|book|salt|hash|user_id|trip|bill|revision/)
   })
   await t.test('访客按天去重并清除旧摘要，仅返回数量，账号活跃与留存不变',async()=>{
     const before=await requestAdmin('overview',null,admin)
@@ -290,6 +326,7 @@ test('手机手帖与运营后台联调',async t=>{
   await t.test('用户和后台会话独立，退出、再次登录与过期',async()=>{
     await requestAdmin('logout',{},admin)
     await requestAdmin('overview',null,admin,401)
+    await requestAdmin('members',null,admin,401)
     assert.equal((await request('session',null,member)).account,alice.username)
     await request('logout',{},member)
     assert.equal((await request('session',null,member)).account,null)

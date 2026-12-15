@@ -1,22 +1,24 @@
 'use strict'
 
 const CardOptions=(()=>{
+ const services=['城市散步','购物陪同','拍照陪同','美食探店','亲子出游','长辈陪同',
+  '动漫巡礼','日语翻译','机场接站','陪诊就医','行程规划','租房看房']
  const intros={
-  城市散步:'喜欢钻进小街小巷，逛菜市场、旧书店和路边小铺。路上碰到感兴趣的地方，我们就停下来看看。',
-  购物陪同:'把你的购物清单发给我吧。我会按街区把店串起来，陪你找款式、问尺码，中途也能找家店歇歇脚。',
-  拍照陪同:'一个人旅行也想留下几张自己的照片？散步时我可以帮你用手机拍，边走边聊，拍到喜欢的再出发。',
-  美食探店:'我喜欢从当地人的早餐店开始逛一座城。告诉我爱吃的口味和忌口，我们一起挑几家顺路的小店。',
-  亲子出游:'带娃出门，行程可以松一点。我会留意推车好走的路、能放电的小公园，也给午睡和加餐留出时间。',
-  长辈陪同:'陪爸妈出门，我会先找好有电梯的出口，尽量少换车。沿途留几个能坐下喝茶、慢慢看风景的地方。',
-  动漫巡礼:'带上喜欢的动画截图，一起找找熟悉的街角和车站吧。我会把取景地和周边店串成一条顺路的散步路线。',
-  日语沟通:'吃饭想问配料，逛店想找特定的款式，都可以告诉我。我能帮你用日语问清楚，再一起慢慢选。',
-  咖啡巡店:'喜欢老喫茶店，也爱找街角的小烘焙坊。告诉我你平时喝什么，我们选一两家坐坐，再逛逛附近的小街。',
-  交通引导:'第一次坐电车，最容易在大站里绕路。我可以陪你走一遍售票、进站和换乘，顺手标出回程的入口。',
-  行程规划:'把收藏夹里最想去的几个点发给我。我会对照营业时间和路程排个顺序，给临时想逛的地方留点空。',
-  商务陪同:'跑展会、拜访客户时，我可以陪你提前找好入口和会面点，算好两站之间的路程，留出交流和休息的时间。'
+  慢热随和:'我有点慢热，熟了以后话就多了。平时喜欢听播客、逛旧书店，和人相处最喜欢的状态是聊得来，也能安静地待着。',
+  开朗健谈:'我很爱聊天，尤其爱听大家讲家乡的事。最近在学做各地的家常菜，拿手菜还在练习中。',
+  细心有序:'我喜欢列清单，也喜欢记手帐。一张车票、一枚印章，就能让我想起旅行里的一整天。',
+  自在随性:'我很容易被小事逗开心。赶上一场好看的晚霞，或在陌生的街角听到喜欢的歌，都会觉得今天出门真值。',
+  喜欢摄影:'我的相册里有很多街角、车窗和树影。最喜欢抓拍人笑起来、风刚好吹过来的那一瞬间。',
+  喜欢猫狗:'我是那种遇到小狗会忍不住回头看的人。手机里存了不少邻居家猫咪的照片，还偷偷给它们起了名字。',
+  书影音迷:'休息日常泡在书店和电影院。看完喜欢的电影，我会把片尾曲加进歌单，回家路上再听一遍。',
+  户外派:'我喜欢早起、爬山和看海。天气好的周末，带上饭团和一壶茶，找块能晒太阳的草地坐一会儿就很满足。',
+  音乐现场:'平时耳机不离身，周末喜欢听现场。每次去一个新地方，都会挑一首歌，后来一听就能想起当时的街景。',
+  手工控:'最近迷上了做拼贴。包装纸、车票和小票都舍不得扔，攒一攒就能做成一张独一份的明信片。',
+  动漫同好:'我会为了喜欢的角色重看整部动画。喜欢逛二手店淘周边，也很爱和同好交换冷门番推荐。',
+  爱下厨:'我喜欢逛超市、研究当季食材，也会为了试个新菜谱折腾一下午。最开心的是朋友吃完主动问我怎么做。'
  }
- const services=Object.keys(intros)
- const matchedIntro=text=>services.filter(service=>intros[service]===text)
+ const styles=Object.keys(intros)
+ const matchedIntro=text=>styles.filter(style=>intros[style]===text)
  const limit=86
  const parts=text=>[...new Set(text.split(/[·、，,\n]+/).map(s=>s.trim()).filter(Boolean))]
  function toggle(text,service){
@@ -28,12 +30,19 @@ const CardOptions=(()=>{
  function wrap(text,width,measure){
   const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter():null
   const chars=segmenter?Array.from(segmenter.segment(text),item=>item.segment):Array.from(text)
-  const lines=['']
-  for(const char of chars){
-   if(lines.at(-1)&&measure(lines.at(-1)+char)>width)lines.push('')
-   lines[lines.length-1]+=char
+  const lines=[]
+  for(let start=0;start<chars.length;){
+   let end=start+1
+   while(end<chars.length&&measure(chars.slice(start,end+1).join(''))<=width)end++
+   if(end<chars.length){
+    // 末行只剩一两个字时，向上行借几个字，避免句号或右括号落在行首。
+    if(end-start>8&&chars.length-end<4)end=chars.length-4
+    while(end>start+1&&(/[，。！？：；、…）》」】”]/.test(chars[end])||/[（《「【“]/.test(chars[end-1])))end--
+   }
+   lines.push(chars.slice(start,end).join(''))
+   start=end
   }
-  return lines
+  return lines.length?lines:['']
  }
  function titleLines(text,width,measure){
   const items=parts(text)
@@ -51,6 +60,6 @@ const CardOptions=(()=>{
   if(row.length)lines.push(row.join(' · '))
   return lines
  }
- return {intros,services,matchedIntro,limit,parts,toggle,wrap,titleLines}
+ return {intros,styles,services,matchedIntro,limit,parts,toggle,wrap,titleLines}
 })()
 if(typeof module!=='undefined')module.exports=CardOptions
