@@ -118,6 +118,7 @@ test('仅查档期、打开编辑或回复不算访客使用，收藏和成功�
 const oldKey='tokyo-techo-1',newKey='tokyo-techo-2',placeKey='tokyo-techo-3'
 const profileKey='tokyo-techo-card-profile'
 const cancelledKey='tokyo-techo-cancelled'
+const duplicateKey='tokyo-techo-cancelled-originals'
 const offer={kind:'拍照陪同 · 城市散步',terms:'提前一天约好地点',showPrice:true,showMinimum:true}
 const place={id:'garden',city:'东京',title:'庭园',note:'东门见'}
 const placeText={address:'公园路 1 号',category:'景点',tags:['适合拍照','有座位'],pin:true}
@@ -136,6 +137,27 @@ function cancelledTrip(id){
   deposit:{amount:100,plan:'returned',applied:0,returned:100,log:[{at:1,mode:'returned',amount:100}]},
   expenses:[{label:'车票',money:20,own:true}]}
 }
+
+test('含取消单的新版备份避免旧页面误读为已结束，新旧文件均可还原原账',async()=>{
+ const sender=browser().page(true)
+ sender.book.trips.push(booking('normal'))
+ await sender.action('backup')
+ assert.equal(JSON.parse(await sender.ui.downloads[0].text()).version,3)
+ sender.book.trips.push(cancelledTrip('archived'))
+ await sender.action('backup')
+ assert.equal(sender.book.version,3)
+ const file=JSON.parse(await sender.ui.downloads[1].text())
+ assert.equal(file.version,'3-cancelled')
+ for(const version of [file.version,3]){
+  const b=browser(),receiver=b.page(true)
+  receiver.ui.nodes['#file']={files:[{text:async()=>JSON.stringify({...file,version})}]}
+  await receiver.action('readImport')
+  assert.equal(b.requests.length,0)
+  receiver.ui.ok()
+  assert.deepEqual(b.requests[0].body.book,Book.read(sender.book))
+  assert.equal(b.requests[0].body.book.version,3)
+ }
+})
 
 test('访客取消单与旧页隔离，保留收退款，账号核对导入后才上传',async()=>{
  const b=browser(),guest=b.page()
@@ -212,7 +234,8 @@ test('旧页重新导入重复行程时，档期仍以取消单为准，原件�
  assert.equal(page.book.trips.at(-1).cancelled,true)
  page.book.profile.name='修改'
  page.save()
- assert.deepEqual(JSON.parse(b.storage.get(newKey)).trips.at(-1),duplicate)
+ assert.deepEqual(JSON.parse(b.storage.get(newKey)).trips.map(t=>t.id),['active'])
+ assert.deepEqual(JSON.parse(b.storage.get(duplicateKey)),[duplicate])
  assert.equal(b.page().book.profile.name,'修改')
  await page.action('account')
  assert.doesNotMatch(page.ui.modal,/另存旧记录/)
@@ -221,11 +244,111 @@ test('旧页重新导入重复行程时，档期仍以取消单为准，原件�
  assert.match(account.ui.modal,/1 条与已取消行程同编号/)
  account.ui.nodes['#duplicateBackup'].onclick()
  const copy=JSON.parse(await account.ui.downloads[0].text())
+ assert.equal(copy.version,'review-only')
+ assert.throws(()=>Book.read(copy))
  assert.equal(copy.trips.length,1)
  assert.equal(copy.trips[0].id,'repeated')
  assert.equal(copy.trips[0].cancelled,undefined)
  assert.equal(copy.trips[0].deposit.applied,80)
  assert.equal(b.requests.length,0)
+})
+
+test('旧页反复写回同号账目，各版原件只留在本机供核对，普通导入只带取消单',async()=>{
+ const b=browser()
+ b.storage.set(cancelledKey,JSON.stringify([cancelledTrip('same')]))
+ const first=booking('same'),second={...first,paid:92}
+ for(const copy of [first,second,first]){
+  b.storage.set(placeKey,oldBook(copy))
+  const guest=b.page()
+  guest.save()
+  assert.equal(guest.unsaved,false)
+  assert.deepEqual(JSON.parse(b.storage.get(placeKey)).trips,[])
+  assert.equal(b.page().book.trips[0].deposit.returned,100)
+ }
+ assert.deepEqual(JSON.parse(b.storage.get(duplicateKey)),[first,second])
+ const account=b.page(true)
+ await account.action('account')
+ account.ui.nodes['#duplicateBackup'].onclick()
+ assert.deepEqual(JSON.parse(await account.ui.downloads[0].text()).trips,[first,second])
+ await account.action('move')
+ assert.match(account.ui.prompt,/1 条行程/)
+ assert.equal(b.requests.length,0)
+ account.ui.ok()
+ assert.deepEqual(b.requests[0].body.book.trips,Book.read(JSON.parse(oldBook(cancelledTrip('same')))).trips)
+})
+
+test('同号原件另存失败时回滚，其他页只改变原件或原件损坏也不能覆盖',()=>{
+ for(const blocked of [duplicateKey,newKey]){
+  const b=browser()
+  b.storage.set(newKey,oldBook(booking('dup')))
+  b.storage.set(cancelledKey,JSON.stringify([cancelledTrip('dup')]))
+  const guest=b.page(),before=new Map(b.storage),write=b.localStorage.setItem
+  guest.book.profile.offer=offer
+  b.localStorage.setItem=(key,value)=>{if(key===blocked)throw Error('quota');write(key,value)}
+  guest.save()
+  assert.match(guest.warning,/保存失败/)
+  assert.deepEqual(b.storage,before)
+  b.localStorage.setItem=write
+  guest.save()
+  assert.equal(guest.unsaved,false)
+  assert.deepEqual(JSON.parse(b.storage.get(duplicateKey)),[booking('dup')])
+  b.storage.set(duplicateKey,'{')
+  const corrupt=new Map(b.storage)
+  guest.save()
+  assert.match(guest.warning,/另一页/)
+  const broken=b.page()
+  broken.save()
+  assert.match(broken.warning,/无法读取/)
+  assert.deepEqual(b.storage,corrupt)
+ }
+})
+
+test('两份旧访客副本的同号行程不导回空账号，其他新增记录可单独迁移，旧副本不变',async()=>{
+ for(const [key,action] of [[newKey,'previousMove'],[oldKey,'legacyMove']]){
+  const b=browser(),account=b.page(true)
+  b.storage.set(placeKey,oldBook())
+  b.storage.set(cancelledKey,JSON.stringify([cancelledTrip('dup')]))
+  b.storage.set(key,oldBook(booking('dup')))
+  await account.action(action)
+  assert.match(account.ui.notice,/没有新的.*已取消行程同编号/)
+  assert.equal(account.ui.ok,undefined)
+  b.storage.set(key,oldBook(booking('dup'),booking('later')))
+  const before=new Map(b.storage)
+  await account.action(action)
+  assert.match(account.ui.prompt,/1 条行程.*已取消行程同编号.*原件保留/)
+  assert.equal(b.requests.length,0)
+  account.ui.ok()
+  assert.deepEqual(b.requests[0].body.book.trips.map(t=>t.id),['later'])
+  assert.deepEqual(b.storage,before)
+ }
+})
+
+test('导入时同号行程取消状态不同，明确提示并保留现有状态和收支',async()=>{
+ for(const [original,incoming] of [[booking,cancelledTrip],[cancelledTrip,booking]]){
+  const b=browser(),account=b.page(true)
+  account.book.trips.push(original('dup'))
+  account.ui.nodes['#file']={files:[new Blob([oldBook(incoming('dup'))])]}
+  await account.action('readImport')
+  assert.match(account.ui.notice,/涉及取消.*保留当前手帖.*备份/)
+  assert.equal(account.ui.ok,undefined)
+  account.ui.nodes['#file'].files=[new Blob([oldBook(incoming('dup'),booking('later'))])]
+  await account.action('readImport')
+  assert.match(account.ui.prompt,/1 条行程.*涉及取消.*保留当前手帖/)
+  account.ui.ok()
+  assert.deepEqual(b.requests[0].body.book.trips[0],original('dup'))
+ }
+})
+
+test('访客导入待确认时发生取消，不能再提交预览里的原行程',async()=>{
+ for(const action of ['move','previousMove','legacyMove']){
+  const b=browser(),account=b.page(true)
+  for(const key of [oldKey,newKey,placeKey])b.storage.set(key,oldBook(booking('current')))
+  await account.action(action)
+  b.storage.set(cancelledKey,JSON.stringify([cancelledTrip('current')]))
+  assert.match(account.ui.ok(),/已变化.*重新核对/)
+  assert.equal(account.book.trips.length,0)
+  assert.equal(b.requests.length,0)
+ }
 })
 
 test('新访客和没有常用设置的早期手帖默认三小时，旧访客保存重开保留两小时',()=>{

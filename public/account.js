@@ -15,6 +15,7 @@ const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
 const placeStorageKey='tokyo-techo-3'
 const cardProfileKey='tokyo-techo-card-profile'
 const cancelledKey='tokyo-techo-cancelled'
+const duplicateKey='tokyo-techo-cancelled-originals'
 const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
@@ -78,26 +79,39 @@ function guestRaw(legacy=false){
 }
 // 可约卡的服务与展示偏好只跟随当前访客手帖。旧页面继续读写原键，
 // 不覆盖它不认识的字段，也不必复制一份引用同一批本机照片的手帖。
-function guestState(){
- return {raw:guestRaw(),offer:localStorage.getItem(cardProfileKey),cancelled:localStorage.getItem(cancelledKey)}
+function guestState(legacy=false){
+ return {legacy,raw:guestRaw(legacy),offer:legacy?null:localStorage.getItem(cardProfileKey),
+  cancelled:localStorage.getItem(cancelledKey),originals:legacy?null:localStorage.getItem(duplicateKey)}
 }
-function guestUnchanged(){
- const current=guestState()
- return current.raw===guestSnapshot.raw&&current.offer===guestSnapshot.offer&&current.cancelled===guestSnapshot.cancelled
+function guestUnchanged(snapshot=guestSnapshot){
+ const current=guestState(snapshot.legacy)
+ return ['raw','offer','cancelled','originals'].every(key=>current[key]===snapshot[key])
 }
 function guestData(snapshot){
- const {raw,offer,cancelled}=snapshot
+ const {raw,offer,cancelled,originals}=snapshot
  const data=raw===null?initial():JSON.parse(raw)
  if(offer!==null)data.profile.offer=JSON.parse(offer)
+ if(originals!==null&&cancelled===null)throw Error('缺少取消记录')
  if(cancelled!==null){
-  // 旧页不认识取消状态，给它保留日常行程和同一批照片。新页、账号导入再补上只读历史。
   const archived=JSON.parse(cancelled)
   if(!Array.isArray(archived)||archived.some(t=>t.cancelled!==true||t.done!==true))throw Error('取消记录不完整')
-  // 旧页重新导入取消前的备份或归档时进程中断，主记录中可能还有同编号行程。
-  // 档期以取消记录为准。原件仍随主记录写回，登录后可以另存核对。
+  // 旧页重新导入取消前的备份或归档中断时，同号原件不能再写回旧页会读取的行程列表。
   const ids=new Set(archived.map(t=>t.id))
-  snapshot.duplicates=data.trips.filter(t=>ids.has(t.id))
-  data.trips=data.trips.filter(t=>!ids.has(t.id)).concat(archived)
+  const conflicts=data.trips.filter(t=>ids.has(t.id))
+  data.trips=data.trips.filter(t=>!ids.has(t.id))
+  if(snapshot.legacy){
+   // 从更早的只读副本补单时只跳过冲突，不夹带当前手帖的历史记录。
+   Book.read({...Book.blank(),trips:archived})
+   snapshot.skipped=conflicts.length
+   return data
+  }
+  data.trips.push(...archived)
+  const copies=originals===null?[]:JSON.parse(originals)
+  if(!Array.isArray(copies)||copies.some(t=>!ids.has(t.id)))throw Error('旧记录不完整')
+  // 多次从旧页带回同一编号时，保留每份不同的原始账目。
+  const seen=new Set(copies.map(t=>JSON.stringify(t)))
+  for(const t of conflicts)if(!seen.has(JSON.stringify(t)))copies.push(t)
+  snapshot.duplicates=copies
  }
  return data
 }
@@ -105,14 +119,15 @@ function writeGuest(){
  const {offer,...profile}=db.profile
  const trips=db.trips.filter(t=>!t.cancelled),archived=db.trips.filter(t=>t.cancelled)
  const {duplicates=[]}=guestSnapshot
- const next={duplicates,raw:JSON.stringify({...db,profile,trips:trips.concat(duplicates)}),offer:offer?JSON.stringify(offer):null,
+ const next={duplicates,originals:duplicates.length?JSON.stringify(duplicates):null,
+  raw:JSON.stringify({...db,profile,trips}),offer:offer?JSON.stringify(offer):null,
   cancelled:archived.length?JSON.stringify(archived):null}
  const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
  const key=hasDetails?placeStorageKey:storageKey
  const write=(key,value)=>value===null?localStorage.removeItem(key):localStorage.setItem(key,value)
  const written=[]
  try{
-  for(const [field,slot] of [['offer',cardProfileKey],['cancelled',cancelledKey]]){
+  for(const [field,slot] of [['offer',cardProfileKey],['originals',duplicateKey],['cancelled',cancelledKey]]){
    if(next[field]===guestSnapshot[field])continue
    write(slot,next[field])
    written.push([slot,guestSnapshot[field]])
@@ -142,7 +157,9 @@ function guestWarning(){
 }
 async function api(path,values){
  if(path==='feedback'&&sessionChanged)throw Error('账号已切换，请先导出未同步的手帖备份并刷新。')
- const response=await fetch('/api/'+path,{method:values?'POST':'GET',credentials:'same-origin',cache:'no-store',headers:values?{'Content-Type':'application/json'}:{},body:values?JSON.stringify(values):undefined,signal:AbortSignal.timeout(15000)}).catch(()=>{throw Error('暂时连不上服务器，请检查网络后重试。')})
+ const headers=values?{'Content-Type':'application/json'}:{}
+ if(['session','revision','login','register','book'].includes(path))headers['X-Walkbook-Cancellations']='1'
+ const response=await fetch('/api/'+path,{method:values?'POST':'GET',credentials:'same-origin',cache:'no-store',headers,body:values?JSON.stringify(values):undefined,signal:AbortSignal.timeout(15000)}).catch(()=>{throw Error('暂时连不上服务器，请检查网络后重试。')})
  const result=await response.json().catch(()=>{throw Error('服务器暂时无法响应，请稍后再试。')})
  if(!response.ok)throw Error(result.error||'服务器暂时不可用。')
  return result
@@ -247,71 +264,95 @@ window.addEventListener('beforeunload',event=>{
 })
 window.addEventListener('online',()=>dirty?flush():checkRevision())
 
-function editingBook(){
- return sheet.open||sheet.oncancel||feedbackDraft.message.trim()||
-  document.activeElement?.matches('input,textarea,select,[contenteditable]')
+function editingBook(reportMonth=''){
+ const focus=document.activeElement
+ return sheet.oncancel||feedbackDraft.message.trim()||sheet.open&&!reportMonth||
+  focus?.matches('input,textarea,select,[contenteditable]')&&(!reportMonth||focus!==sheet.querySelector('#monthlySelect'))
 }
 function warnRemote(message){
+ if(!message&&!remoteWarning)return
  remoteWarning=message
  status()
  if(sheet.open){
   const box=sheet.querySelector('.inside')
-  if(box&&!box.querySelector('[data-remote]')){
-   const note=document.createElement('p')
-   note.className='tip amber'
-   note.dataset.remote='1'
-   note.textContent=message
-   box.prepend(note)
-  }
+  if(!box)return
+  const current=box.querySelector('[data-remote]')
+  if(!message)return current?.remove()
+  const note=current||document.createElement('p')
+  note.className='tip amber'
+  note.dataset.remote='1'
+  note.textContent=message
+  if(!current)box.prepend(note)
  }
 }
-async function checkRevision(){
- if(!hosted||!account||!db||checkingRevision||document.hidden||dirty||saving||sessionChanged)return
- const prior=db,version=revision
- const stale=()=>document.hidden||dirty||saving||sessionChanged||db!==prior||revision!==version
+function refreshBook(fresh,month=''){
+ const selected=fresh.trips.some(t=>t.id===db.id&&(account||!Book.isPast(t)))
+ if(selected)fresh.id=db.id
+ db=fresh
+ remoteWarning=''
+ if(page==='welcome'||page==='walk'&&!selected)page=startPage()
+ else if(page==='bill'&&!selected)page='bills'
+ render()
+ if(month)Monthly.open(month)
+}
+function refreshGuest(){
+ // 不用 guestBook 的空白回退。只有主记录和取消归档都能验证时才替换当前手帖。
+ try{
+  if(!guestSnapshot)return
+  if(guestUnchanged())return warnRemote('')
+  if(editingBook())return warnRemote('另一页更新了访客手帖。请先保留编辑，再核对档期。')
+  const snapshot=guestState()
+  if(['raw','cancelled','originals'].some(key=>snapshot[key]===null&&guestSnapshot[key]!=null))throw Error()
+  const fresh=Book.read(guestData(snapshot))
+  guestSnapshot=snapshot
+  refreshBook(fresh)
+  tell('已同步本机其他页面的修改')
+ }catch{warnRemote('暂时无法核对本机记录。请先导出本页备份，再检查档期。')}
+}
+async function checkRevision(restored=false){
+ if(!db||checkingRevision||document.hidden||dirty||saving||syncError||sessionChanged||!account&&!storageOk)return
+ if(!account)refreshGuest()
+ if(!hosted||!account&&!restored)return
+ const prior=db,version=revision,snapshot=guestSnapshot
+ const stale=()=>document.hidden||dirty||saving||syncError||sessionChanged||db!==prior||revision!==version||guestSnapshot!==snapshot
+ const report=()=>typeof Monthly==='undefined'?'':Monthly.activeMonth?.()||''
+ const warn=()=>warnRemote('其他设备更新了手帖。本页编辑已保留，请先核对档期和月报。')
  checkingRevision=true
  try{
-  const latest=await api('revision')
-  if(stale()||latest.account===account&&latest.revision===revision)return
-  if(latest.account!==account){
-   sessionChanged=true
-   if(editingBook())warnRemote('登录状态已变化，请先保留草稿再重新加载。')
-   else location.reload()
-   return
+  const latest=await api(restored?'session':'revision')
+  if(stale())return
+  if((latest.account||'')===account){
+   if(!account)return
+   if(latest.revision===revision)return warnRemote('')
   }
-  const warn=()=>warnRemote('其他设备更新了手帖。本页编辑已保留，请先核对再继续。')
-  if(editingBook())return warn()
-  const session=await api('session')
-  if(stale()||session.account!==account||session.revision<=revision)return
-  if(editingBook())return warn()
+  if(latest.account===account&&editingBook(report()))return warn()
+  const session=restored?latest:await api('session')
+  if(stale())return
+  if((session.account||'')!==account){
+   if(!editingBook())return useSession(session)
+   sessionChanged=true
+   return warnRemote('登录状态已变化，请先保留草稿再重新加载。')
+  }
+  if(!account||!Number.isSafeInteger(session.revision)||session.revision<=revision)return
+  const month=report()
+  if(editingBook(month))return warn()
   const fresh=Book.read(session.book)
-  const selected=fresh.trips.some(t=>t.id===db.id)
-  if(selected)fresh.id=db.id
-  db=fresh
   revision=session.revision
-  remoteWarning=''
-  if(page==='welcome'||page==='walk'&&!selected)page=startPage()
-  else if(page==='bill'&&!selected)page='bills'
-  render()
+  refreshBook(fresh,month)
   tell('已同步其他设备的修改')
- }catch{} // 弱网时保留当前页面，重连后再核对。
+ }catch{
+  if(!stale()&&account&&!remoteWarning&&(page==='plan'||report())){
+   warnRemote('暂时无法核对其他设备的修改。档期和月报可能已变动，请联网后再确认。')
+  }
+ }
  finally{checkingRevision=false}
 }
-document.addEventListener('visibilitychange',checkRevision)
+document.addEventListener('visibilitychange',()=>checkRevision())
 document.addEventListener('close',event=>{
  if(event.target===sheet&&remoteWarning&&!sheet.open)checkRevision()
 },true)
 // 从浏览器的前进后退缓存恢复时仍核对登录状态，避免用整页刷新打断编辑。
-window.addEventListener('pageshow',async event=>{
- if(!event.persisted||!hosted||!db||sessionChanged||dirty||saving)return
- const priorBook=db, priorRevision=revision, priorGuest=guestSnapshot
- try{
-  const session=await api('session')
-  if(sessionChanged||db!==priorBook||revision!==priorRevision||guestSnapshot!==priorGuest)return
-  if((session.account||'')===account&&(account?session.revision===revision:guestUnchanged()))return
-  if(!saving&&!dirty&&!syncError&&(account||storageOk)&&!editingBook())useSession(session)
- }catch{} // 离线时保留当前页面
-})
+window.addEventListener('pageshow',event=>{if(event.persisted)return checkRevision(true)})
 function loginForm(register=false,destination=''){
  if(!account&&dirty){
   modal('本页修改尚未保存',`<p class="tip amber">${guestWarning()} 重新加载后再登录或注册。</p><div class="pair">${btn('backup','导出本页备份','primary')}${btn('reload','重新加载','plain')}</div>`)
@@ -377,7 +418,7 @@ function accountMenu(){
    const snapshot=guestState()
    if(snapshot.cancelled){
     const guest=guestData(snapshot)
-    if(snapshot.duplicates.length)duplicateCopy=Book.read({...guest,trips:snapshot.duplicates,blocks:[],favorites:[],profile:{name:'',about:''}})
+    if(snapshot.duplicates.length)duplicateCopy={version:'review-only',region:guest.region,trips:snapshot.duplicates}
    }
   }catch{} // 存储不可用也不妨碍打开账号菜单。
  }
@@ -391,7 +432,7 @@ function accountMenu(){
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
  ${db.favorites.some(place=>place.details?.photoId)?'<p class="meta">JSON 备份含收藏文字和标签，不含照片。需要保留照片时请在收藏里单独保存。</p>':''}
  ${local?btn('move','从本机访客导入','secondary'):'' }
- ${duplicateCopy?`<div class="tip amber">本机还有 ${duplicateCopy.trips.length} 条与已取消行程同编号的旧记录，导入时以取消记录为准。<button type="button" class="text" id="duplicateBackup">另存旧记录核对</button></div>`:''}
+ ${duplicateCopy?`<div class="tip amber">本机还有 ${duplicateCopy.trips.length} 条与已取消行程同编号的旧记录。另存文件仅供核对，不能导入。<button type="button" class="text" id="duplicateBackup">另存旧记录核对</button></div>`:''}
  ${localStorageAvailable('previous')?`<details class="optional"><summary>上一版访客记录</summary><div class="fields">
  <p class="sub">如果还用过旧页面，可以核对它新增的记录。已有记录会保留。</p>
  <div class="pair">${btn('previousMove','核对并导入','secondary')}${btn('previousBackup','导出上一版','plain')}</div></div></details>`:''}
@@ -410,7 +451,12 @@ function localStorageAvailable(legacy=false){
  try{return guestRaw(legacy)!==null}catch{return false}
 }
 function downloadBackup(book=db,suffix=''){
- const href=URL.createObjectURL(new Blob([JSON.stringify(book,null,2)],{type:'application/json'}))
+ // V3.5 读到普通 V3 备份会把取消单当作已结束。只有含取消单的文件才要求新版读取。
+ if(book.version===3&&book.trips.some(t=>t.cancelled)){
+  book={...book,version:'3-cancelled'}
+  suffix+='-含取消单-需V3.6.1或以上'
+ }
+ const href=URL.createObjectURL(new Blob([JSON.stringify(book)],{type:'application/json'}))
  const a=document.createElement('a')
  a.download='带路手帖-'+today()+suffix+'.json'
  a.href=href
@@ -422,7 +468,7 @@ function dataError(message){
  if(alert){alert.textContent=message;alert.scrollIntoView({block:'nearest'})}
  else tell(message)
 }
-function importBook(raw,includeDemo){
+function importBook(raw,includeDemo,source){
  try{
   const incoming=Book.read(JSON.parse(raw))
   // 照片仅属于来源浏览器或账号。不能用导入的编号读取或上传其他位置的照片。
@@ -437,7 +483,7 @@ function importBook(raw,includeDemo){
   if(hasSample&&includeDemo===undefined){
    const hint=incoming.trips.find(t=>t.id==='sample')?.title
    form('要带上示例吗？',`<p class="tip">备份里有示例记录${hint?'「'+escapeText(hint)+'」':''}。如果你改过示例并想保留它，请勾选。接下来还可以核对数量。</p>
-   <label class="check"><input name="include" type="checkbox">一起导入示例行程和示例私人安排</label>`,'下一步',data=>{importBook(raw,!!data.include)})
+   <label class="check"><input name="include" type="checkbox">一起导入示例行程和示例私人安排</label>`,'下一步',data=>{importBook(raw,!!data.include,source)})
    return
   }
   if(hasSample&&!includeDemo){
@@ -453,10 +499,20 @@ function importBook(raw,includeDemo){
   const favorites=incoming.favorites.filter(item=>!used.has(item.id)&&!existing.has(Book.favoriteKey(item)))
   const trips=incoming.trips.filter(t=>!used.has(t.id)),blocks=incoming.blocks.filter(b=>!used.has(b.id))
   const skipped=incoming.trips.length+incoming.blocks.length+incoming.favorites.length-trips.length-blocks.length-favorites.length
-  if(!pristine&&!trips.length&&!blocks.length&&!favorites.length)throw Error('没有新的行程、私人安排或收藏可导入，已有资料和设置会保留。')
+  const cancelled=new Set(db.trips.filter(t=>t.cancelled).map(t=>t.id))
+  const conflicts=incoming.trips.filter(t=>used.has(t.id)&&(t.cancelled||cancelled.has(t.id))).length
+  const notice=(source?.skipped?`旧副本中有 ${source.skipped} 条与本机已取消行程同编号，已跳过，原件保留。`:'')+
+   (conflicts?`有 ${conflicts} 条重复记录涉及取消，保留当前手帖的状态和账目。请先备份，再核对档期和收支。`:'')
+  if((!pristine||source?.skipped)&&!trips.length&&!blocks.length&&!favorites.length){
+   dataError('没有新的行程、私人安排或收藏可导入。'+(notice||'已有资料和设置会保留。'))
+   return
+  }
   if([db.trips.length+trips.length,db.blocks.length+blocks.length,db.favorites.length+favorites.length].some(n=>n>10000))throw Error('导入后记录超过上限，请先整理备份。')
   const destination=page==='trips'||page==='bills'?page:''
-  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${hasPhotos?'照片留在原账号或原浏览器，不随导入迁移。':''}${pristine?'常用设置和可约卡资料会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${hasPhotos?'照片留在原账号或原浏览器，不随导入迁移。':''}${pristine?'常用设置和可约卡资料会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}${notice||'请核对重复档期。'}旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+   try{
+    if(source&&!guestUnchanged(source))return '访客记录已变化，请重新核对后再导入。'
+   }catch{return '暂时无法核对访客记录，未导入。'}
    if(pristine)db=incoming
    else{db.trips.push(...trips);db.blocks.push(...blocks);db.favorites.push(...favorites);if(trips.length)db.id=trips[0].id}
    page=destination||startPage();day=trip()?.date||today();changed('已导入，请核对档期与费用',true)
@@ -492,10 +548,10 @@ async function accountAction(key){
  if(key==='import'){importPrompt();return}
  if((key==='move'&&account)||['legacyMove','legacyBackup','previousMove','previousBackup'].includes(key)){
   try{
-   const raw=guestRaw(key.startsWith('previous')?'previous':key!=='move')
+   const source=guestState(key.startsWith('previous')?'previous':key!=='move')
+   const {raw}=source
    if(raw===null){dataError('未找到这份访客记录，请重新打开数据管理。');return}
-   if(key==='move')importBook(JSON.stringify(guestData(guestState())))
-   else if(!key.endsWith('Backup'))importBook(raw)
+   if(!key.endsWith('Backup'))importBook(JSON.stringify(guestData(source)),undefined,source)
    else{
     const old=Book.read(JSON.parse(raw))
     if(!account&&[...old.trips,...old.blocks].some(t=>Book.isPast(t))){signInForHistory();return}

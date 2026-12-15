@@ -113,7 +113,7 @@ function instant(date,minutes,region){
    new Intl.DateTimeFormat('en',{timeZone:r.zone})
    return {city:r.city,zone:r.zone,currency:r.currency,map:r.map,lang:r.lang}
   }
-  check(raw&&(!raw.version||raw.version===3))
+  check(raw&&(!raw.version||raw.version===3||raw.version==='3-cancelled'))
   const book=blank(region(raw.region||japan))
   if(raw.defaults!==undefined)book.defaults=checkDefaults(raw.defaults,book.region.currency)
   const ids=new Set()

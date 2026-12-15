@@ -131,6 +131,12 @@ const Monthly=(()=>{
   <button type="button" class="secondary wide" id="monthlyCard">${icon('share')}生成不含金额的月度小卡</button>`
  }
 
+ // 手机唤醒后只重算正在看的月份。旧小卡的出勤数可能已经变动，回到同月让用户重新核对。
+ function activeMonth(){
+  if(!sheet.open)return ''
+  return sheet.querySelector('#monthlySelect')?.value||sheet.querySelector('#monthlyBack')?.dataset.month||''
+ }
+
  function open(returnMonth){
   if(!account){signInForHistory('bills');return}
   const trips=db.trips.filter(t=>!isDemo(t.id))
@@ -167,7 +173,7 @@ const Monthly=(()=>{
   const title=label(month)
   const alt=title+'陪同小记，'+count+' 次陪同，'+days+' 天出行'
   modal('月度小卡',`<div class="poster-shelf"><canvas class="preview-img" id="monthlyImage" width="1080" height="1440" role="img" aria-label="${alt}"></canvas>
-   ${pictureControls()}<button type="button" class="text wide" id="monthlyBack">返回月报</button></div>`)
+   ${pictureControls()}<button type="button" class="text wide" id="monthlyBack" data-month="${escapeText(month)}">返回月报</button></div>`)
   get('#monthlyBack').onclick=back
   const canvas=get('#monthlyImage'),ctx=canvas.getContext('2d'),image=new Image()
   function draw(){
@@ -191,7 +197,7 @@ const Monthly=(()=>{
   }
   image.onload=draw;image.onerror=draw;image.src='walk.webp'
  }
- return {open,summarize,shift}
+ return {open,activeMonth,summarize,shift}
 })()
 
 function showMonthlyReport(){Monthly.open()}

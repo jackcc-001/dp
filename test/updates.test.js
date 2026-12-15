@@ -4,9 +4,10 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {readFileSync}=require('node:fs')
 const {join}=require('node:path')
-const {runInNewContext}=require('node:vm')
+const {runInContext,runInNewContext}=require('node:vm')
 const {setImmediate:tick}=require('node:timers/promises')
 const Book=require('../public/book')
+const Availability=require('../public/availability')
 
 const source=readFileSync(join(__dirname,'../public/updates.js'),'utf8')
 const current={version:'3.4.3',build:'a'.repeat(20)}
@@ -88,6 +89,22 @@ test('改版后旧 HTML 仍被缓存时不循环跳转，成功加载时移除�
  }
 })
 
+test('新版会话、重新登录、唤醒和保存分别声明可读取取消单',async()=>{
+ const calls=[]
+ const state={
+  window:{addEventListener(){}},document:{documentElement:{dataset:{server:'1'}},addEventListener(){}},
+  AbortSignal,fetch:async(url,options)=>{
+   calls.push([url,new Headers(options.headers).get('X-Walkbook-Cancellations')])
+   return {ok:true,json:async()=>({})}
+  }
+ }
+ const api=runInNewContext(readFileSync(join(__dirname,'../public/account.js'),'utf8')+'\napi',state)
+ for(const path of ['session','revision','login','register','book','activity']){
+  await api(path,['session','revision'].includes(path)?undefined:{})
+  assert.deepEqual(calls.at(-1),['/api/'+path,path==='activity'?null:'1'])
+ }
+})
+
 test('编辑弹窗、输入焦点、反馈草稿、未保存和已滚动页面都不会自动刷新',async()=>{
  for(const changed of [
   {sheet:{open:true}},{sheet:{oncancel:()=>{}}},{saving:true},{dirty:true},{syncError:'失败'},
@@ -166,25 +183,25 @@ test('数据管理能手动检查和更新，二次检查保护同步中的账�
 })
 
 test('前进后退缓存恢复时核对会话，不覆盖表单、反馈或网络请求期间刚保存的修改',async()=>{
- const accountCode=readFileSync(join(__dirname,'../public/account.js'),'utf8')
  for(const scenario of ['same','fresh','draft','dialog','changed','offline']){
-  const events={},restored=[]
   const {promise,resolve,reject}=Promise.withResolvers()
-  const context={
-   document:{documentElement:{dataset:{server:'1'}},addEventListener(){}},
-   window:{addEventListener:(name,handler)=>{events[name]=handler}},
-   sheet:{open:scenario==='dialog'},feedbackDraft:{message:scenario==='draft'?'草稿':''},
-   request:()=>promise,restore:data=>restored.push(data.revision)
-  }
-  const saved=runInNewContext(accountCode+`
-   account='member'; revision=1; db={}; api=request; useSession=restore
-   ;(()=>{revision++})`,context)
+  const {events,state,requests,control}=accountClient(route=>route==='book'?{revision:2}:promise)
+  state.sheet.open=scenario==='dialog'
+  state.feedbackDraft.message=scenario==='draft'?'草稿':''
+  const book=Book.blank()
+  book.profile.name='另一台设备'
   const finished=events.pageshow({persisted:true})
-  if(scenario==='changed')saved()
+  assert.equal(requests[0].route,'session')
+  if(scenario==='changed'){
+   control.saveChange('已保存')
+   await tick()
+  }
   if(scenario==='offline')reject(Error('断网'))
-  else resolve({account:'member',revision:scenario==='same'?1:3})
+  else resolve({account:'测试',revision:scenario==='same'?1:3,book})
   await finished
-  assert.deepEqual(restored,scenario==='fresh'?[3]:[],scenario)
+  assert.equal(control.db.profile.name,scenario==='fresh'?'另一台设备':'',scenario)
+  assert.equal(control.revision,scenario==='fresh'?3:scenario==='changed'?2:1,scenario)
+  assert.equal(state.page,'plan')
  }
 })
 
@@ -285,5 +302,149 @@ test('唤醒核对期间开始填表、本机刚保存或切回后台时不覆�
   await checking
   assert.equal(control.db.profile.name,'本页')
   assert.equal(control.revision,scenario==='save'?2:1)
+ }
+})
+
+function reservation(id,date){
+ return {id,date,title:'散步',kind:'陪同',people:1,start:600,end:1080,price:800,paid:120,
+  extras:[],expenses:[{label:'车票',money:35,own:true}],stops:[{title:'车站'}],
+  deposit:{amount:80,plan:'returned',returned:80,log:[{at:10,mode:'returned',amount:80}]}}
+}
+
+function openReport(state){
+ const usage=[]
+ Object.assign(state,{
+  today:()=>'2025-12-01',filters:{bills:{month:''}},isDemo:()=>false,
+  dayLabel:String,unit:String,icon:()=>'',pictureControls:()=>'',Image:class{},
+  recordUse:key=>usage.push(key),
+  modal(_title,html){
+   state.sheet.open=true
+   state.sheet.querySelector=key=>key.startsWith('#')&&html.includes('id="'+key.slice(1)+'"')?state.get(key):null
+   const back=state.sheet.querySelector('#monthlyBack')
+   if(back)back.dataset={month:html.match(/data-month="([^"]+)"/)[1]}
+  }
+ })
+ state.get('#monthlyImage').getContext=()=>({})
+ runInContext(readFileSync(join(__dirname,'../public/monthly.js'),'utf8'),state)
+ state.showMonthlyReport()
+ state.get('#monthlyPrev').onclick()
+ return usage
+}
+
+test('桌面切回、回退缓存和重新联网时重算所选月份，旧小卡退回月报，不重复上报或丢失原账',async()=>{
+ for(const event of ['visibilitychange','pageshow','online']){
+  const trips=[reservation('removed','2025-11-10'),reservation('kept','2025-11-11')]
+  const original=Book.read({...Book.blank(),trips})
+  const updated=structuredClone(original)
+  Object.assign(updated.trips[0],{done:true,cancelled:true})
+  const {events,state,control,nodes}=accountClient(route=>({
+   account:'测试',revision:2,...(route==='session'?{book:updated}:{})
+  }))
+  Object.assign(control.db,original)
+  const usage=openReport(state)
+  assert.match(nodes['#monthlyBody'].innerHTML,/已确认服务费<\/dt><dd>1,600/)
+  if(event==='online')nodes['#monthlyCard'].onclick()
+  else state.document.activeElement=Object.assign(nodes['#monthlySelect'],{matches:()=>true})
+  await events[event]({persisted:true})
+  assert.equal(control.revision,2)
+  assert.equal(state.sheet.querySelector('#monthlySelect').value,'2025-11')
+  assert.match(nodes['#monthlyBody'].innerHTML,/已确认服务费<\/dt><dd>800/)
+  assert.match(nodes['#monthlyBody'].innerHTML,/已取消 · 1 单/)
+  assert.match(nodes['#monthlyBody'].innerHTML,/invoice:removed/)
+  assert.deepEqual(control.db.trips,updated.trips)
+  assert.deepEqual(usage,['month_report'])
+ }
+})
+
+test('月报等待手帖期间改月份跟随最新选择，开始填表、账号切换或存在反馈草稿则保留原页',async()=>{
+ for(const action of ['month','form','account','draft']){
+  const {promise,resolve}=Promise.withResolvers()
+  const {events,state,control,nodes}=accountClient(route=>route==='revision'?{account:'测试',revision:2}:promise)
+  const usage=openReport(state)
+  const checking=events.visibilitychange()
+  await tick()
+  if(action==='month')nodes['#monthlyPrev'].onclick()
+  if(action==='form')state.modal('编辑','<form></form>')
+  if(action==='draft')state.feedbackDraft.message='勿删'
+  const book=Book.read({...Book.blank(),trips:[reservation('new','2025-10-01')]})
+  resolve({account:action==='account'?'另一人':'测试',revision:2,book})
+  await checking
+  if(action==='month'){
+   assert.equal(nodes['#monthlySelect'].value,'2025-10')
+   assert.match(nodes['#monthlyBody'].innerHTML,/已确认服务费<\/dt><dd>800/)
+  }else{
+   assert.equal(control.revision,1)
+   assert.equal(control.db.trips.length,0)
+   assert.match(nodes['#syncStatus'].innerHTML,action==='account'?/登录状态/:/其他设备/)
+  }
+  assert.deepEqual(usage,['month_report'])
+ }
+})
+
+test('断网时月报提示可能过期，核对版本一致后撤下提示，账目和所选月份不变',async()=>{
+ let online=false,note=null
+ const {state,events,nodes,control}=accountClient(()=>{
+  if(!online)throw Error('离线')
+  return {account:'测试',revision:1}
+ })
+ Object.assign(control.db,Book.read({...Book.blank(),trips:[reservation('old','2025-11-10')]}))
+ const usage=openReport(state)
+ const body=nodes['#monthlyBody'].innerHTML
+ const find=state.sheet.querySelector
+ const box={querySelector:()=>note,prepend:child=>{note=child}}
+ state.sheet.querySelector=key=>key==='.inside'?box:find(key)
+ state.document.createElement=()=>({dataset:{},remove(){note=null}})
+ await events.visibilitychange()
+ assert.match(note.textContent,/档期和月报可能已变动/)
+ assert.equal(nodes['#monthlyBody'].innerHTML,body)
+ online=true
+ await events.online()
+ assert.equal(note,null)
+ assert.equal(nodes['#syncStatus'].innerHTML,'')
+ assert.equal(nodes['#monthlySelect'].value,'2025-11')
+ assert.equal(nodes['#monthlyBody'].innerHTML,body)
+ assert.deepEqual(usage,['month_report'])
+})
+
+test('访客共享浏览器存储，切回和离线回退时重读取消单、释放空档，不写回旧页内容',async()=>{
+ for(const scenario of ['visible','back','form','draft','dirty','broken','missing']){
+  const date='2099-10-10',raw='tokyo-techo-2',archive='tokyo-techo-cancelled'
+  const trip=reservation('kept',date)
+  const storage=new Map([[raw,JSON.stringify({...Book.blank(),trips:[trip]})]])
+  const {state,events,control,requests,nodes}=accountClient(()=>{throw Error('离线')})
+  state.localStorage={getItem:key=>storage.get(key)??null}
+  runInContext("account='';revision=0;db=guestBook()",state)
+  const slots=()=>Availability.suggest(control.db,control.db.trips,date)
+  assert.deepEqual(slots(),[])
+  if(scenario==='form')state.sheet.open=true
+  if(scenario==='draft')state.feedbackDraft.message='草稿'
+  if(scenario==='dirty')control.saveChange('未保存')
+  storage.set(raw,JSON.stringify(Book.blank()))
+  storage.set(archive,JSON.stringify([{...trip,done:true,cancelled:true}]))
+  if(scenario==='broken')storage.set(archive,'{')
+  if(scenario==='missing')storage.clear()
+  const before=new Map(storage)
+  if(scenario==='back')await events.pageshow({persisted:true})
+  else await events.visibilitychange()
+  if(!['visible','back'].includes(scenario)){
+   assert.equal(control.db.trips[0].paid,120)
+   assert.equal(control.db.trips[0].cancelled,undefined)
+   assert.match(nodes['#syncStatus'].innerHTML,/本机|另一页/)
+   if(scenario==='form'){
+    state.sheet.open=false
+    events.close({target:state.sheet})
+    await tick()
+   }
+  }
+  if(['visible','back','form'].includes(scenario)){
+   assert.deepEqual(slots(),[{date,start:600,end:1080}])
+   assert.equal(control.db.trips[0].cancelled,true)
+   assert.equal(control.db.trips[0].deposit.returned,80)
+   assert.equal(control.db.trips[0].expenses[0].money,35)
+   assert.equal(control.db.trips[0].paid,120)
+   assert.equal(state.page,'plan')
+  }
+  assert.deepEqual(storage,before)
+  assert.deepEqual(requests.map(r=>r.route),scenario==='back'?['session']:[])
  }
 })

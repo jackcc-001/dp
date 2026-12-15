@@ -7,6 +7,8 @@ const {start} = require('../scripts/dev')
 const {init} = require('../scripts/init')
 const {createHandler} = require('../lib/service')
 const {context, adminReady} = require('../lib/auth')
+const Availability = require('../public/availability')
+const Monthly = require('../public/monthly')
 
 function randomPassword() {return randomBytes(18).toString('hex')}
 test('手机手帖与运营后台联调',async t=>{
@@ -14,10 +16,12 @@ test('手机手帖与运营后台联调',async t=>{
   const {origin,close,db,adminPath}=await start({port:0,adminPassword})
   t.after(close)
   const request=(route,...args)=>send('/api/'+route,...args)
+  const full=(route,values,cookie,status=200)=>send('/api/'+route,values,cookie,status,origin,true)
   const requestAdmin=(route,...args)=>send('/'+adminPath+'/'+route,...args)
-  async function send(path,values,cookie='',status=200,from=origin) {
+  async function send(path,values,cookie='',status=200,from=origin,archives=false) {
     const response=await fetch(origin+path,{
-      method:values?'POST':'GET',headers:{'Content-Type':'application/json',Origin:from,Cookie:cookie},
+      method:values?'POST':'GET',headers:{'Content-Type':'application/json',Origin:from,Cookie:cookie,
+        ...(archives?{'X-Walkbook-Cancellations':'1'}:{})},
       body:values?JSON.stringify(values):undefined
     })
     const body=await response.json()
@@ -214,7 +218,7 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(saved.book.trips[0].billedMinutes,210)
     assert.equal(saved.book.trips[0].hourlyRate,100)
   })
-  await t.test('只查本人版本，旧页改其他设置仍保留已取消行程，改删原单均拒绝',async()=>{
+  await t.test('同一会话按页面返回取消记录，旧页保存设置、重试保留原账，拒绝同号覆盖和新版误删',async()=>{
     const guest=await request('revision')
     assert.deepEqual(guest,{account:null,cookie:undefined})
     const {book,revision,account}=await request('session',null,other)
@@ -225,26 +229,83 @@ test('手机手帖与运营后台联调',async t=>{
       expenses:[{label:'车票',money:10,own:true}]})
     const change={account,book,revision,cardProfile:1,placeDetails:1}
     assert.equal((await request('book',{...change,cancellations:1},other)).revision,revision+1)
-    assert.deepEqual(await request('revision',null,other),{account,revision:revision+1,cookie:undefined})
-    const original=(await request('session',null,other)).book.trips[0]
+    assert.deepEqual(await full('revision',null,other),{account,revision:revision+1,cookie:undefined})
+    const original=(await full('session',null,other)).book.trips[0]
     assert.equal(original.cancelled,true)
+    assert.deepEqual(original,trip)
+    const {book:old,revision:filtered}=await request('session',null,other)
+    // 发布前误读完整本的旧页会忽略版本号未变的 session。无需触碰数据库就让它重新载入。
+    assert.ok(filtered>revision+1)
+    assert.deepEqual(await request('revision',null,other),{account,revision:filtered,cookie:undefined})
+    assert.deepEqual(old.trips,[])
+    assert.equal(old.id,'')
+    old.profile.name='仅改资料'
+    const from360={...change,revision:filtered,book:old,cancellations:1}
+    for(let attempt=0;attempt<2;attempt++)assert.equal((await request('book',from360,other)).revision,filtered+1)
+    assert.equal((await request('session',null,other)).revision,filtered+1)
+    assert.deepEqual((await full('session',null,other)).book.trips,[original])
     delete trip.cancelled
+    const collision={...change,revision:filtered+1}
+    assert.match((await request('book',collision,other,409)).error,/已取消/)
     book.profile.name='从旧页修改'
-    change.revision++
+    change.revision=revision+2
     for(const flags of [{},{cardProfile:undefined},{cardProfile:undefined,placeDetails:undefined}]){
       const result=await request('book',{...change,...flags},other)
       assert.equal(result.revision,++change.revision)
-      const saved=(await request('session',null,other)).book
+      const saved=(await full('session',null,other)).book
       assert.deepEqual(saved.trips[0],original)
       assert.equal(saved.profile.name,book.profile.name)
     }
-    for(const trips of [[],[{...trip,paid:250}],[{...trip,done:false}]]){
+    for(const trips of [[{...trip,paid:250}],[{...trip,done:false}]]){
       const result=await request('book',{...change,book:{...book,trips}},other,409)
       assert.match(result.error,/已取消/)
     }
-    const restored=await request('session',null,other)
+    const block={id:trip.id,title:'私人安排',date:trip.date,start:600,end:780,buffer:0}
+    await request('book',{...change,book:{...old,blocks:[block]}},other,409)
+    for(const trips of [[],[trip],[{...original,paid:250}],[{...original,expenses:[]}]]){
+      await full('book',{...change,cancellations:1,book:{...book,trips}},other,409)
+    }
+    const restored=await full('session',null,other)
     assert.equal(restored.revision,change.revision)
     assert.deepEqual(restored.book.trips,[original])
+  })
+  await t.test('旧版登录和桌面重开释放取消时段，月报只算正常单，V3.6.0 继续取消及重试不丢原账',async()=>{
+    const {book,account,revision}=await full('session',null,other)
+    const original=book.trips[0]
+    const finished={...original,id:'finished',date:'2026-12-14',paid:350,expenses:[{label:'票',money:15,own:true}]}
+    const upcoming={...original,id:'later',date:'2026-12-18',done:false,paid:50}
+    delete finished.cancelled
+    delete upcoming.cancelled
+    book.trips.push(finished,upcoming)
+    const change={account,revision,book,placeDetails:1,cardProfile:1,cancellations:1}
+    await full('book',change,other)
+    const legacy=await request('login',bob)
+    const latest=await full('login',bob)
+    const now=Date.parse('2026-12-15T01:00:00Z')
+    for(const {book:data} of [legacy,latest,await request('handle?action=session',null,latest.cookie),
+      await full('handle?action=session',null,legacy.cookie)]){
+      const slots=Availability.suggest(data,data.trips,original.date,now)
+      assert.deepEqual(slots,[{date:original.date,start:data.defaults.start,end:data.defaults.end}])
+      assert.notDeepEqual(Availability.suggest(data,data.trips,upcoming.date,now),
+        [{date:upcoming.date,start:data.defaults.start,end:data.defaults.end}])
+      const month=Monthly.summarize(data.trips,'2026-12',now)
+      assert.deepEqual([month.count,month.days,month.minutes,month.future],[1,1,210,1])
+      assert.deepEqual(month.currencies,[{code:'CNY',count:1,fee:350,own:15,net:335,unpriced:0,unsettled:0}])
+      assert.deepEqual(month.balances.CNY,{collect:0,refund:0,pending:0})
+    }
+    assert.equal(legacy.book.id,finished.id)
+    assert.deepEqual(legacy.book.trips,[finished,upcoming])
+    assert.deepEqual(latest.book.trips,[original,finished,upcoming])
+    // V3.6.0 能新取消，但不会在读取时声明支持。写回时已有隐藏行程也必须保留。
+    Object.assign(legacy.book.trips[1],{done:true,cancelled:true})
+    const from360={...change,book:legacy.book,revision:legacy.revision}
+    for(let i=0;i<2;i++)assert.equal((await request('book',from360,legacy.cookie)).revision,legacy.revision+1)
+    await full('book',{...change,revision:latest.revision},latest.cookie,409)
+    const saved=(await full('session',null,other)).book
+    assert.equal(saved.trips.length,3)
+    assert.deepEqual(saved.trips.find(t=>t.id===original.id),original)
+    assert.deepEqual(saved.trips.find(t=>t.id===upcoming.id),{...upcoming,done:true,cancelled:true})
+    assert.deepEqual((await request('session',null,other)).book.trips,[finished])
   })
   await t.test('运营概览只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
     admin=(await requestAdmin('login',{password:adminPassword})).cookie
