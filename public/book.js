@@ -13,7 +13,7 @@ const Book = (() => {
  const currencies=[...new Set([...places.map(r=>r.currency),...Intl.supportedValuesOf('currency')])]
  const zones=[...new Set([...places.map(r=>r.zone),'UTC',...Intl.supportedValuesOf('timeZone')])]
  function workDefaults(currency){
-  return {billing:'hourly',currency,hourlyRate:null,price:null,deposit:null,plan:'returned',start:600,end:1080,minMinutes:120,buffer:0}
+  return {billing:'hourly',currency,hourlyRate:null,price:null,deposit:null,plan:'returned',start:600,end:1080,minMinutes:180,buffer:0}
  }
  function blank(region=japan){
   return {version:3,region:{...region},profile:{name:'',about:''},defaults:workDefaults(region.currency),favorites:[],id:'',trips:[],blocks:[]}

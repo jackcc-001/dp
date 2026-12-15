@@ -138,6 +138,7 @@ test('访客收藏和设置须确认导入，已有手帖合并收藏且保留�
  const local=Book.blank()
  local.favorites=[example]
  local.defaults.hourlyRate=3000
+ local.defaults.minMinutes=120
  let ok,notice
  const context={Book,window:{addEventListener(){}},document:{documentElement:{dataset:{}},addEventListener(){}},
   page:'welcome',day:'',today:()=>'',trip:()=>null,startPage:()=>'welcome',changed(){},
@@ -156,6 +157,7 @@ test('访客收藏和设置须确认导入，已有手帖合并收藏且保留�
  ok()
  assert.equal(actions.read().favorites.length,2)
  assert.equal(actions.read().defaults.hourlyRate,3000)
+ assert.equal(actions.read().defaults.minMinutes,120)
  actions.importBook(JSON.stringify(other))
  assert.match(notice,/没有新的/)
 })

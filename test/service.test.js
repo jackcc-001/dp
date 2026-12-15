@@ -111,6 +111,7 @@ test('手机手帖与运营后台联调',async t=>{
     member=first.cookie
     book=first.book
     assert.equal(book.region.city,'东京')
+    assert.equal(book.defaults.minMinutes,180)
     assert.equal(book.trips.length,0)
     await request('register',alice,'',409)
     await request('login',{...alice,password:bob.password},'',401)
@@ -121,6 +122,7 @@ test('手机手帖与运营后台联调',async t=>{
     book.profile.name='绝不进入运营统计的私人手帖'
     book.favorites=[{id:'savedPlace',title:'测试收藏',city:'东京',note:'绝不进入运营统计的收藏备注'}]
     book.defaults.hourlyRate=3000
+    book.defaults.minMinutes=120
     book.defaults.deposit=1000
     const change={account:alice.username,revision:0,book}
     await request('book',change,'',401)

@@ -9,6 +9,18 @@ const date='2026-12-15'
 const tokyo=Book.japan
 const block=(start,end,buffer=0)=>({date,start,end,buffer,region:tokyo,title:'私人安排'})
 
+test('新手帖默认三小时起约，差一分钟不推荐，旧手帖沿用已存时长',()=>{
+ const db=Book.blank(),occupied=[block(779,900)]
+ const suggest=book=>Availability.suggest(book,occupied,date,morning)
+ assert.equal(db.defaults.minMinutes,180)
+ assert.deepEqual(suggest(db),[{date,start:900,end:1080}])
+ for(const minMinutes of [90,120,240]){
+  const restored=Book.read({...db,defaults:{...db.defaults,minMinutes}})
+  assert.equal(restored.defaults.minMinutes,minMinutes)
+  assert.deepEqual(suggest(restored),minMinutes===240?[]:[{date,start:600,end:779},{date,start:900,end:1080}])
+ }
+})
+
 test('未来七天含当地今天，跳过已经结束的时段，当天不足最短时长不提供',()=>{
  const db=Book.blank()
  const atLunch=Date.parse('2026-12-15T03:35:01Z')

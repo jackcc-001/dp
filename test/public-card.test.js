@@ -18,7 +18,8 @@ test('报价和起约时长需各自选中。小时、固定、未报价及零�
  const defaults={...Book.workDefaults('CNY'),hourlyRate:100,deposit:855}
  const offer=(options,settings=defaults)=>Card.offerText(settings,options,n=>n+' 元人民币',n=>n/60+' 小时')
  assert.deepEqual(offer({}),{quote:'',terms:''})
- assert.equal(offer({showMinimum:true}).quote,'2 小时起约')
+ assert.equal(offer({showMinimum:true}).quote,'3 小时起约')
+ assert.equal(offer({showMinimum:true},{...defaults,minMinutes:120}).quote,'2 小时起约')
  assert.equal(offer({showPrice:true}).quote,'100 元人民币 / 小时')
  assert.equal(offer({showPrice:true},{...defaults,hourlyRate:null}).quote,'')
  assert.equal(offer({showPrice:true},{...defaults,hourlyRate:0}).quote,'0 元人民币 / 小时')
@@ -26,7 +27,7 @@ test('报价和起约时长需各自选中。小时、固定、未报价及零�
  const info=offer({showPrice:true,showMinimum:true,terms:'  提前一天约  '})
  const {red,moments}=Book.captions({...common,...info,deposit:855,note:'未公开'})
  for(const text of [red,moments]){
-  assert.match(text,/100 元人民币 \/ 小时 · 2 小时起约/)
+  assert.match(text,/100 元人民币 \/ 小时 · 3 小时起约/)
   assert.match(text,/提前一天约/)
   assert.ok(text.includes(common.kind))
   assert.doesNotMatch(text,/855|未公开|微信|扫码|二维码|http/)

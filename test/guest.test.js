@@ -116,6 +116,22 @@ function oldBook(...trips){
  return JSON.stringify({version:3,region:{...Book.japan,currency:'CNY'},profile:{name:'访客',about:''},trips,blocks:[]})
 }
 
+test('新访客和没有常用设置的早期手帖默认三小时，旧访客保存重开保留两小时',()=>{
+ const b=browser()
+ assert.equal(b.page().book.defaults.minMinutes,180)
+ b.storage.set(oldKey,oldBook(booking('first')))
+ const page=b.page()
+ assert.equal(page.book.defaults.minMinutes,180)
+ page.book.defaults.minMinutes=120
+ page.save()
+ const reopened=b.page()
+ assert.equal(reopened.book.defaults.minMinutes,120)
+ reopened.book.profile.name='新昵称'
+ reopened.save()
+ assert.equal(b.page().book.defaults.minMinutes,120)
+ assert.equal(b.page().book.trips[0].billedMinutes,150)
+})
+
 test('访客公开设置独立保存，旧页改昵称或收藏时仍读同一份手帖和照片',async()=>{
  const b=browser(),old=oldBook(booking('first'))
  b.storage.set(oldKey,old)
