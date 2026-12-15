@@ -5,13 +5,16 @@ const channel=hosted&&typeof BroadcastChannel==='function'?new BroadcastChannel(
 let sessionChanged=false
 if(channel)channel.onmessage=()=>{
  sessionChanged=true
- if(!saving&&!dirty)location.reload()
+ if(!saving&&!dirty&&!editingBook())location.reload()
+ else warnRemote('账号已切换，请先保存草稿或导出本页备份再刷新。')
 }
 let account='',revision=0,syncError='',dirty=false,saving=false
+let savedMessage='',remoteWarning='',checkingRevision=false
 let storageOk=true,guestError=false,guestConflict=false,guestSnapshot=null,db
 const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
 const placeStorageKey='tokyo-techo-3'
 const cardProfileKey='tokyo-techo-card-profile'
+const cancelledKey='tokyo-techo-cancelled'
 const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
@@ -76,30 +79,48 @@ function guestRaw(legacy=false){
 // 可约卡的服务与展示偏好只跟随当前访客手帖。旧页面继续读写原键，
 // 不覆盖它不认识的字段，也不必复制一份引用同一批本机照片的手帖。
 function guestState(){
- return {raw:guestRaw(),offer:localStorage.getItem(cardProfileKey)}
+ return {raw:guestRaw(),offer:localStorage.getItem(cardProfileKey),cancelled:localStorage.getItem(cancelledKey)}
 }
 function guestUnchanged(){
  const current=guestState()
- return current.raw===guestSnapshot.raw&&current.offer===guestSnapshot.offer
+ return current.raw===guestSnapshot.raw&&current.offer===guestSnapshot.offer&&current.cancelled===guestSnapshot.cancelled
 }
-function guestData({raw,offer}){
+function guestData(snapshot){
+ const {raw,offer,cancelled}=snapshot
  const data=raw===null?initial():JSON.parse(raw)
  if(offer!==null)data.profile.offer=JSON.parse(offer)
+ if(cancelled!==null){
+  // 旧页不认识取消状态，给它保留日常行程和同一批照片。新页、账号导入再补上只读历史。
+  const archived=JSON.parse(cancelled)
+  if(!Array.isArray(archived)||archived.some(t=>t.cancelled!==true||t.done!==true))throw Error('取消记录不完整')
+  // 旧页重新导入取消前的备份或归档时进程中断，主记录中可能还有同编号行程。
+  // 档期以取消记录为准。原件仍随主记录写回，登录后可以另存核对。
+  const ids=new Set(archived.map(t=>t.id))
+  snapshot.duplicates=data.trips.filter(t=>ids.has(t.id))
+  data.trips=data.trips.filter(t=>!ids.has(t.id)).concat(archived)
+ }
  return data
 }
 function writeGuest(){
  const {offer,...profile}=db.profile
- const next={raw:JSON.stringify({...db,profile}),offer:offer?JSON.stringify(offer):null}
+ const trips=db.trips.filter(t=>!t.cancelled),archived=db.trips.filter(t=>t.cancelled)
+ const {duplicates=[]}=guestSnapshot
+ const next={duplicates,raw:JSON.stringify({...db,profile,trips:trips.concat(duplicates)}),offer:offer?JSON.stringify(offer):null,
+  cancelled:archived.length?JSON.stringify(archived):null}
  const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
  const key=hasDetails?placeStorageKey:storageKey
- const writeOffer=value=>value===null?localStorage.removeItem(cardProfileKey):localStorage.setItem(cardProfileKey,value)
- const changedOffer=next.offer!==guestSnapshot.offer
- if(changedOffer)writeOffer(next.offer)
+ const write=(key,value)=>value===null?localStorage.removeItem(key):localStorage.setItem(key,value)
+ const written=[]
  try{
+  for(const [field,slot] of [['offer',cardProfileKey],['cancelled',cancelledKey]]){
+   if(next[field]===guestSnapshot[field])continue
+   write(slot,next[field])
+   written.push([slot,guestSnapshot[field]])
+  }
   if(localStorage.getItem(key)!==next.raw)localStorage.setItem(key,next.raw)
  }catch(error){
-  // 手帖可能触及容量限制，恢复原设置，避免只保存了这次修改的一半。
-  if(changedOffer)writeOffer(guestSnapshot.offer)
+  // 先归档再移出主记录。存储空间不足时回退已写的部分，保留原件。
+  for(const [slot,value] of written.reverse())write(slot,value)
   throw error
  }
  guestSnapshot=next
@@ -137,7 +158,7 @@ function useSession(session){
  filters=archiveState()
  day=today()
  page=startPage()
- syncError=''
+ syncError=savedMessage=remoteWarning=''
  dirty=false
  sheet.close()
  sheet.replaceChildren()
@@ -153,11 +174,20 @@ async function boot(){
  }
 }
 function status(){
- const label=account?(syncError?'尚未同步':dirty||saving?'正在保存…':'已保存到账号'):(storageOk?'访客 · 仅保存在此浏览器':'本机保存不可用，请导出备份')
- const warning=syncError||guestWarning()
- get('#syncStatus').innerHTML=warning?`<div class="tip amber row"><div>${escapeText(warning)}</div><div class="inline">${account?btn('retry','重试','text'):''}${btn('backup','导出','text')}${btn('reload','重新加载','text')}</div></div>`:''
+ const label=account?(syncError?'尚未同步':dirty||saving?'正在保存…':remoteWarning?'请核对更新':'已保存到账号'):(storageOk?'访客 · 仅保存在此浏览器':'本机保存不可用，请导出备份')
+ const warning=syncError||guestWarning()||remoteWarning
+ get('#syncStatus').innerHTML=warning?`<div class="tip amber row"><div>${escapeText(warning)}</div><div class="inline">${syncError?btn('retry','重试','text'):''}${btn('backup','导出','text')}${btn('reload','重新加载','text')}</div></div>`:''
  const privacy=!account&&hosted?btn('guestPrivacy',guestStatsEnabled()?'访客统计 · 可关闭':'访客统计已关','text'):''
- get('#foot').innerHTML=`<span>${label}</span><div class="foot-actions">${btn('account','数据管理','text','tune')}${hosted?btn('feedback','意见反馈','text','chat'):''}${privacy}</div>`
+ const version=document.documentElement.dataset.version
+ const release=version?`<span class="release" aria-label="当前版本 V${escapeText(version)}">V${escapeText(version)}</span>`:''
+ get('#foot').innerHTML=`<span>${label}${release}</span><div class="foot-actions">${btn('account','数据管理','text','tune')}${hosted?btn('feedback','意见反馈','text','chat'):''}${privacy}</div>`
+}
+function saveChange(message,...features){
+ if(account&&message){
+  savedMessage=message
+  tell('正在保存到账号…')
+ }
+ save(...features)
 }
 function save(...features){
  if(!account){
@@ -190,18 +220,23 @@ async function flush(){
  status()
  try{
   while(dirty){
+   if(sessionChanged)throw Error('账号已切换，请先导出本页备份再刷新。')
    dirty=false
    const features=[...pendingFeatures]
-   const response=await api('book',{account,revision,book:db,placeDetails:1,cardProfile:1})
+   const response=await api('book',{account,revision,book:db,placeDetails:1,cardProfile:1,cancellations:1})
+   if(response.revision!==revision+1)throw Error('暂时无法确认保存结果，请重试。')
    revision=response.revision
    for(const feature of features){
     pendingFeatures.delete(feature)
     recordUse(feature)
    }
   }
+  if(savedMessage&&!sheet.open)tell(savedMessage)
+  savedMessage=''
  }catch(err){
   dirty=true
   syncError=err.message
+  if(!sheet.open)tell('尚未同步，请重试或导出备份。')
  }finally{
   saving=false
   status()
@@ -210,7 +245,62 @@ async function flush(){
 window.addEventListener('beforeunload',event=>{
  if(saving||dirty){event.preventDefault();event.returnValue=''}
 })
-window.addEventListener('online',()=>flush())
+window.addEventListener('online',()=>dirty?flush():checkRevision())
+
+function editingBook(){
+ return sheet.open||sheet.oncancel||feedbackDraft.message.trim()||
+  document.activeElement?.matches('input,textarea,select,[contenteditable]')
+}
+function warnRemote(message){
+ remoteWarning=message
+ status()
+ if(sheet.open){
+  const box=sheet.querySelector('.inside')
+  if(box&&!box.querySelector('[data-remote]')){
+   const note=document.createElement('p')
+   note.className='tip amber'
+   note.dataset.remote='1'
+   note.textContent=message
+   box.prepend(note)
+  }
+ }
+}
+async function checkRevision(){
+ if(!hosted||!account||!db||checkingRevision||document.hidden||dirty||saving||sessionChanged)return
+ const prior=db,version=revision
+ const stale=()=>document.hidden||dirty||saving||sessionChanged||db!==prior||revision!==version
+ checkingRevision=true
+ try{
+  const latest=await api('revision')
+  if(stale()||latest.account===account&&latest.revision===revision)return
+  if(latest.account!==account){
+   sessionChanged=true
+   if(editingBook())warnRemote('登录状态已变化，请先保留草稿再重新加载。')
+   else location.reload()
+   return
+  }
+  const warn=()=>warnRemote('其他设备更新了手帖。本页编辑已保留，请先核对再继续。')
+  if(editingBook())return warn()
+  const session=await api('session')
+  if(stale()||session.account!==account||session.revision<=revision)return
+  if(editingBook())return warn()
+  const fresh=Book.read(session.book)
+  const selected=fresh.trips.some(t=>t.id===db.id)
+  if(selected)fresh.id=db.id
+  db=fresh
+  revision=session.revision
+  remoteWarning=''
+  if(page==='welcome'||page==='walk'&&!selected)page=startPage()
+  else if(page==='bill'&&!selected)page='bills'
+  render()
+  tell('已同步其他设备的修改')
+ }catch{} // 弱网时保留当前页面，重连后再核对。
+ finally{checkingRevision=false}
+}
+document.addEventListener('visibilitychange',checkRevision)
+document.addEventListener('close',event=>{
+ if(event.target===sheet&&remoteWarning&&!sheet.open)checkRevision()
+},true)
 // 从浏览器的前进后退缓存恢复时仍核对登录状态，避免用整页刷新打断编辑。
 window.addEventListener('pageshow',async event=>{
  if(!event.persisted||!hosted||!db||sessionChanged||dirty||saving)return
@@ -219,7 +309,7 @@ window.addEventListener('pageshow',async event=>{
   const session=await api('session')
   if(sessionChanged||db!==priorBook||revision!==priorRevision||guestSnapshot!==priorGuest)return
   if((session.account||'')===account&&(account?session.revision===revision:guestUnchanged()))return
-  if(!saving&&!dirty&&!syncError&&(account||storageOk)&&!sheet.open&&!feedbackDraft.message.trim())useSession(session)
+  if(!saving&&!dirty&&!syncError&&(account||storageOk)&&!editingBook())useSession(session)
  }catch{} // 离线时保留当前页面
 })
 function loginForm(register=false,destination=''){
@@ -281,8 +371,18 @@ function guestPrivacy(){
 }
 function accountMenu(){
  const local=account&&localStorageAvailable()
+ let duplicateCopy
+ if(local){
+  try{
+   const snapshot=guestState()
+   if(snapshot.cancelled){
+    const guest=guestData(snapshot)
+    if(snapshot.duplicates.length)duplicateCopy=Book.read({...guest,trips:snapshot.duplicates,blocks:[],favorites:[],profile:{name:'',about:''}})
+   }
+  }catch{} // 存储不可用也不妨碍打开账号菜单。
+ }
  modal(account?'我的账号':'我的手帖',`<div class="stack">
- <div class="tip"><strong>${account?escapeText(account):'访客模式'}</strong><p>${account?(syncError|| (saving?'正在保存':'数据已保存在服务器，其他设备登录后刷新可见。')):'记录只存在当前浏览器，清除网站数据前请先备份。'}</p></div>
+ <div class="tip"><strong>${account?escapeText(account):'访客模式'}</strong><p>${account?escapeText(syncError||remoteWarning||(saving?'正在保存':'数据已保存在服务器，切回手帖会核对更新。')):'记录只存在当前浏览器，清除网站数据前请先备份。'}</p></div>
  ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
  <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">城市、收费和接单时间</p></div>${btn('defaults','常用设置','secondary','tune')}</div>
  <div class="row"><div><h3>收藏地点</h3><p class="sub">${db.favorites.length?'已收藏 '+db.favorites.length+' 个地点':'常去的店和休息点'}</p></div>${btn('favorites','我的收藏','secondary','heart')}</div>
@@ -291,6 +391,7 @@ function accountMenu(){
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
  ${db.favorites.some(place=>place.details?.photoId)?'<p class="meta">JSON 备份含收藏文字和标签，不含照片。需要保留照片时请在收藏里单独保存。</p>':''}
  ${local?btn('move','从本机访客导入','secondary'):'' }
+ ${duplicateCopy?`<div class="tip amber">本机还有 ${duplicateCopy.trips.length} 条与已取消行程同编号的旧记录，导入时以取消记录为准。<button type="button" class="text" id="duplicateBackup">另存旧记录核对</button></div>`:''}
  ${localStorageAvailable('previous')?`<details class="optional"><summary>上一版访客记录</summary><div class="fields">
  <p class="sub">如果还用过旧页面，可以核对它新增的记录。已有记录会保留。</p>
  <div class="pair">${btn('previousMove','核对并导入','secondary')}${btn('previousBackup','导出上一版','plain')}</div></div></details>`:''}
@@ -303,6 +404,7 @@ function accountMenu(){
  ${account?'<p class="meta">'+statisticsNotice+'</p>'+btn('logout','退出登录','text'):''}
  <div class="version-panel" id="versionPanel" hidden></div><div role="alert" class="err"></div></div>`)
  if(typeof PageUpdates!=='undefined')PageUpdates.attachMenu()
+ if(duplicateCopy)get('#duplicateBackup').onclick=()=>downloadBackup(duplicateCopy,'-取消前旧记录')
 }
 function localStorageAvailable(legacy=false){
  try{return guestRaw(legacy)!==null}catch{return false}
@@ -392,7 +494,7 @@ async function accountAction(key){
   try{
    const raw=guestRaw(key.startsWith('previous')?'previous':key!=='move')
    if(raw===null){dataError('未找到这份访客记录，请重新打开数据管理。');return}
-   if(key==='move')importBook(JSON.stringify(guestData({raw,offer:localStorage.getItem(cardProfileKey)})))
+   if(key==='move')importBook(JSON.stringify(guestData(guestState())))
    else if(!key.endsWith('Backup'))importBook(raw)
    else{
     const old=Book.read(JSON.parse(raw))

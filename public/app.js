@@ -147,7 +147,7 @@ function welcome(){
    <h1>今天想做点什么？</h1>
   </div>
   <div class="welcome-body">
-   ${welcomeAction('startTrip','route','我接到客人了','新建行程，先记时间和碰面地点')}
+   ${welcomeAction('startTrip','route','我接到客人了','先记时间和定金，碰面地点可后补')}
    ${welcomeAction('posterStart','cal','我想发可约卡','选几个空档，生成图片和配文')}
    ${welcomeAction('replyStart','chat','有人问我档期','选好时间和报价，复制回复给客人')}
    <div class="home-links">${btn('favorites','<span>收藏地点</span>','text','heart')}${account?btn('list','<span>历史行程</span>','text','book'):guestGuard('trips')}</div>
@@ -175,7 +175,7 @@ const spent=(t,own)=>t.expenses.reduce((sum,line)=>sum+(line.own===own?line.mone
 const due=t=>Book.totals(t).due
 const range=t=>time(t.start)+' – '+time(end(t))
 function events(date,exclude=''){
- return allowed([...db.blocks,...db.trips]).filter(entry=>entry.date===date&&entry.id!==exclude&&!isDemo(entry.id)).sort((a,b)=>a.start-b.start)
+ return allowed([...db.blocks,...db.trips]).filter(entry=>!entry.cancelled&&entry.date===date&&entry.id!==exclude&&!isDemo(entry.id)).sort((a,b)=>a.start-b.start)
 }
 const occupiedFrom=entry=>Math.max(0,entry.start-(entry.buffer||0))
 const occupiedTo=entry=>entry.extras?end(entry):entry.end
@@ -184,6 +184,7 @@ const demoId=isDemo
 function conflict(date,start,finish,exclude,region=db.region){
  const from=instant(date,start,region),until=instant(date,finish,region)
  return allowed([...db.blocks,...db.trips]).find(entry=>{
+  if(entry.cancelled)return false
   if(!demoId(exclude)&&demoId(entry.id))return false
   if(exclude===entry.id||Math.abs(when(entry.date)-when(date))>2*864e5)return false
   return from<instant(entry.date,occupiedTo(entry),entry.region)&&until>instant(entry.date,occupiedFrom(entry),entry.region)
@@ -191,7 +192,7 @@ function conflict(date,start,finish,exclude,region=db.region){
 }
 function later(t){
  const finish=instant(t.date,end(t),t.region)
- const next=allowed([...db.blocks,...db.trips]).filter(row=>(demoId(t.id)||!demoId(row.id))&&row.id!==t.id&&Math.abs(when(row.date)-when(t.date))<=2*864e5).map(row=>{
+ const next=allowed([...db.blocks,...db.trips]).filter(row=>!row.cancelled&&(demoId(t.id)||!demoId(row.id))&&row.id!==t.id&&Math.abs(when(row.date)-when(t.date))<=2*864e5).map(row=>{
   const start=instant(row.date,occupiedFrom(row),row.region)
   return {...row,gap:(start-finish)/60000}
  }).filter(row=>row.gap>=0&&row.gap<1440-end(t)).sort((a,b)=>a.gap-b.gap)[0]
@@ -227,7 +228,7 @@ function render(){
  get('#role').innerHTML=history+btn(hosted&&!account?'login':'account',account?'我的':hosted?'登录':'设置','account',account||!hosted?'tune':'lock')
  get('#main').classList.toggle('welcome-page',first)
  if(page==='trips'||page==='bills')archive(page)
- else get('#main').innerHTML=first?welcome():page==='walk'?walk(t):page==='plan'?plan():billView(t)
+ else get('#main').innerHTML=first?welcome():page==='plan'?plan():t.cancelled?cancelledView(t):page==='walk'?walk(t):billView(t)
  status()
 }
 function billView(t){
@@ -244,6 +245,7 @@ function archive(kind){
   return
  }
  const modes=bills?[['all','全部'],['due','待处理'],['paid','已结清'],['past','历史账单']]:[['all','全部'],['upcoming','待出行'],['past','历史行程']]
+ if(!bills&&all.some(t=>t.cancelled))modes.push(['cancelled','已取消'])
  const months=[...new Set(all.map(row=>row.date.slice(0,7)))]
  if(!months.includes(state.month))state.month=''
  get('#main').innerHTML=`${heading}${bills?'':depositReminder()}
@@ -258,6 +260,10 @@ function archive(kind){
    const group=t.date.slice(0,7)
    const caption=month===group?'':`<h2 class="month-title">${group.slice(0,4)} 年 ${Number(group.slice(5))} 月</h2>`
    month=group
+   if(t.cancelled)return caption+`<button class="record" data-do="${bills?'invoice':'open'}:${t.id}">
+    <span class="record-info"><strong>${escapeText(t.title)}</strong><span class="sub">${dayLabel(t.date)} · ${time(t.start)}</span>
+    <span class="meta">${t.deposit.returned?'已退定金 '+money(t.deposit.returned,t):'保留原记录'}</span></span>
+    <span class="tag">已取消</span><span class="arrow" aria-hidden="true">›</span></button>`
    const count=tasks(t).filter(row=>!row.done).length
    const pendingDeposit=pending(t)>0
    const amount=due(t)
@@ -291,7 +297,62 @@ function hero(t){
  <div class="tags"><span id="tripPhase">${Book.tripPhase(t)}</span><span>${escapeText(t.kind)}</span>${t.id==='sample'?'<span>示例行程</span>':''}</div></div>
  ${t.done?'':btn('editTrip','编辑','edit-hero','edit')}</section>`
 }
+function cancelledView(t){
+ const row=(name,amount)=>`<div class="ledger"><span>${escapeText(name)}</span><strong>${money(amount,t)}</strong></div>`
+ const {deposit,expenses}=t
+ const fee=Book.totals(t).fee
+ const logs=deposit.log.map(entry=>{
+  const at=wall(t.region,entry.at)
+  return row(dayKey(at)+' '+time(at.getUTCHours()*60+at.getUTCMinutes())+' · '+(entry.mode==='returned'?'退还定金':'抵扣服务费'),entry.amount)
+ }).join('')
+ return `<div class="detailbar row">${btn('list','全部行程','text','route')}${btn('tab:bills','全部账单','text','bill')}</div>
+ ${hero(t)}
+ <div class="layout accounts"><section class="card"><h2>取消前的账目</h2><p class="sub">档期已释放，以下仅供核对。原报价不计入月报收入，取消不会自动收退款。</p>
+ ${fee===null?'':row('原服务费（含延长）',fee)}
+ ${t.billing==='hourly'&&t.hourlyRate!=null?row('原时薪',t.hourlyRate):''}
+ ${row('普通收款',t.paid)}${row('收到定金',deposit.amount)}${logs}
+ ${expenses.map(e=>row((e.own?'个人花费':'垫付')+' · '+e.label,e.money)).join('')}
+ </section><section class="card"><h2>原行程</h2><p class="sub">${t.stops.map(s=>escapeText(s.title)).join(' → ')}</p>
+ ${t.wish||t.note?`<p class="tip">${escapeText([t.wish,t.note].filter(Boolean).join('\n'))}</p>`:''}
+ ${btn('schedule','查看当天档期','secondary wide','cal')}</section></div>`
+}
+
+function cancelTrip(t){
+ if(t.done)return
+ if(pending(t)){
+  modal('还有定金待处理',depositNote(t)+'<p class="meta">请核对定金记录后，再取消行程。</p>')
+  return
+ }
+ const {advanced}=Book.totals(t)
+ const payments=[t.paid&&'普通收款 '+money(t.paid,t),t.deposit.applied&&'已抵定金 '+money(t.deposit.applied,t),advanced&&'垫付 '+money(advanced,t)].filter(Boolean)
+ const review=payments.length?`<p class="tip amber">${payments.join(' · ')}。如有退款或报销，请先在本单账单里核对。</p>
+  <label class="check"><input type="checkbox" required>已核对以上款项</label>`:''
+ const note=account?'在历史行程和账单里仍可查到。':'访客记录留在本机，登录并确认导入后可查。'
+ form('取消这次行程？',`<p>${escapeText(t.title)} · ${dayLabel(t.date)} ${range(t)}</p>
+  <p class="sub">取消后会释放档期，原行程和收支将只读保留。${note}不会自动退款或通知客人。</p>${review}
+  ${btn('deleteMistake','录错了？删除误录','text')}`,'取消并保留账目',()=>{
+   if(t.done||pending(t))return
+   t.cancelled=true
+   t.done=true
+   db.id=''
+   filters=archiveState()
+   day=t.date
+   page='plan'
+   changed('已取消，档期已释放，账目已保留',true,'trip')
+   if(!account&&!storageOk){
+    delete t.cancelled
+    t.done=false
+    db.id=t.id
+    page='walk'
+    render()
+    tell('取消未保存，已保留原行程。请检查本机存储。')
+   }
+  },btn('close','先不取消','plain'))
+}
 const tasks=t=>t.tasks||[]
+// 旧手帖以第一站作为碰面点，保留这个位置，避免把第一站路线误认为集合地点。
+const pendingPlace='碰面地点待定'
+const needsMeeting=t=>t.stops[0].title===pendingPlace
 
 function meetPlace(t){
  return t.stops[0].title.replace(/集合$/,'').trim()||t.stops[0].title
@@ -344,6 +405,9 @@ function placeTools(t,i,favorites){
  </div>`
 }
 function meeting(t){
+ if(needsMeeting(t))return `<section class="card meet"><div class="row"><h2>${icon('pin',21)}${time(t.start)} 碰面</h2><span class="tag amber">地点待定</span></div>
+ <p class="sub">时间已留好。和客人约好地点后，再补上出口或酒店名。</p>
+ <div class="pair">${btn('meeting','补碰面地点','primary','pin')}${btn('share','客人行程单','plain','copy')}</div></section>`
  const point=t.stops[0]
  const detail=point.text&&point.text!=='集合地点'?point.text:''
  return `<section class="card meet"><div class="row"><h2>${icon('pin',21)}${time(t.start)} 碰面</h2>${btn('meeting','修改','text','edit')}</div>
@@ -396,25 +460,26 @@ function privateCard(t){
  <div class="actionbar">${btn('safety','给朋友报个平安','text','heart')}${after?'':btn('personal','预留时间','text','plus')}</div></section>`
 }
 function walk(t){
- const actions=`<section class="shortcuts" aria-label="随手用">${btn('tab:bill','本单账单','tool','book')}${btn('expense','记垫付','tool','bill')}${btn('return','回程卡','tool','train')}${t.done?btn('task','记待办','tool','edit'):btn('startTrip','新建行程','tool','plus')}</section>`
+ const actions=`<section class="shortcuts" aria-label="随手用">${btn('tab:bill','本单账单','tool','book')}${btn('quickBill','记一笔','tool','bill')}${btn('return','回程卡','tool','train')}${t.done?btn('task','记待办','tool','edit'):btn('startTrip','新建行程','tool','plus')}</section>`
  const endCard=`<section class="card"><div class="row"><h2>${icon('sun')}辛苦了</h2>${btn('tab:bill','看账单','text','bill')}</div>${depositNote(t)}<p class="sub">${tasks(t).some(task=>!task.done)?'还有答应客人的事，已经留在待办里。':'把还想逛的店或回程信息留给客人吧。'}</p></section>`
  const reuse=account&&Book.isPast(t)&&!isDemo(t.id)?btn('reuse',t.stops.slice(1).some(s=>!s.skip)?'用这条路线新建行程':'按这单的设置新建行程','secondary wide reuse-trip','copy'):''
  return `<div class="trip-cover">${hero(t)}${t.done?'':walkSummary(t)}</div>${reuse}${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
 }
 function meetingEditor(t){
  form('碰面细节',
- field('碰面地点','place',meetPlace(t),'text','required maxlength="65"')+
+ field('碰面地点','place',needsMeeting(t)?'':meetPlace(t),'text','required maxlength="65" placeholder="车站出口或酒店名"')+
  favoritePicker('meet')+
  field('具体在哪儿','detail',t.stops[0].text==='集合地点'?'':t.stops[0].text,'text','maxlength="100" placeholder="检票口名称、出口编号或附近招牌"')+
  field('怎么认出我（可选）','look',t.look,'text','maxlength="80" placeholder="衣服颜色、背包或手里拿的东西"')+
  '<div class="tip">这些内容会出现在碰面信息里，发之前可以再改。</div>','保存',data=>{
-   if(!data.place)return '请填写碰面地点。'
+   if(!data.place||data.place===pendingPlace)return '请填写碰面地点。'
    t.stops[0].title=data.place;t.stops[0].text=data.detail;t.look=data.look
    changed('碰面信息已更新',false,'trip')
  })
  wireFavoritePicker('place','meet')
 }
 function meetText(t){
+ if(needsMeeting(t))return meetingEditor(t)
  const point=t.stops[0]
  const lines=[`你好${db.profile.name?'，我是'+db.profile.name:''}。${dayLabel(t.date)} ${time(t.start)}（${t.region.city}当地时间），我们在${meetPlace(t)}见。`]
  if(point.text&&point.text!=='集合地点')lines.push(point.text)
@@ -435,7 +500,8 @@ function taskEditor(t,index){
  },item?btn('dropTask:'+index,'删除','plain'):'')
 }
 function pickPlaces(t){
- const options=t.stops.map((place,i)=>`<label class="check"><input type="checkbox" value="${i}" name="place" ${i&&!place.rest&&!place.done?'checked':''}>${escapeText(place.title)}</label>`).join('')
+ const options=t.stops.map((place,i)=>!i&&needsMeeting(t)?'':`<label class="check"><input type="checkbox" value="${i}" name="place" ${i&&!place.rest&&!place.done?'checked':''}>${escapeText(place.title)}</label>`).join('')
+ if(!options){modal('还没填地点',`<p>约好碰面地点或加好路线后，就可以挑给客人了。</p>${btn('meeting','补碰面地点','primary wide','pin')}`);return}
  form('挑地点给客人',`<p class="sub">选好后可以编辑地名、出口和备注。</p><div class="choices">${options}</div>${box('顺便捎句话（可选）','message','把这几个地方留给你，喜欢哪家就去看看。回去路上注意安全！')}`,'预览文案',data=>{
   const picks=Array.from(sheet.querySelectorAll('input[type=checkbox]:checked')).map(input=>t.stops[Number(input.value)])
   if(!picks.length)return '至少选一个地点。'
@@ -587,7 +653,7 @@ function plan(){
   const isTrip=!!item.extras
   return `<div class="entry"><div class="marker">${icon(isTrip?'route':'book')}</div><div class="fit"><h3>${escapeText(item.title)}</h3><div class="sub">${escapeText(item.region.city)} · ${time(item.start)} – ${time(occupiedTo(item))} ${isTrip?'· '+item.people+' 人'+(item.done?(pending(item)?' · 定金待处理':' · 已结束'):''):item.buffer?'· 提前 '+item.buffer+' 分钟留空':''}</div></div>${isTrip?btn('open:'+item.id,'看行程','secondary'):glyph('block:'+item.id,'edit','编辑'+item.title)}</div>`
  }).join('')
- const weekly=allowed(db.trips).filter(item=>!isDemo(item.id)&&days.includes(item.date))
+ const weekly=allowed(db.trips).filter(item=>!item.cancelled&&!isDemo(item.id)&&days.includes(item.date))
  const length=weekly.reduce((sum,item)=>sum+end(item)-item.start,0)
  return `<div class="greet"><div><h1>我的档期</h1><p class="sub">${btn("region",escapeText(db.region.city)+" · "+db.region.currency,"text citybtn","pin")}${db.region.zone==='Asia/Tokyo'?'日本时间':'按行程当地时间显示'}</p></div><div class="inline">${btn('newBlock','留给自己','plain','book')}${btn('newTrip','新建行程','primary','plus')}</div></div>
  ${account&&!db.trips.length&&!db.blocks.length&&localStorageAvailable()?`<section class="tip row"><span>这台设备上有访客记录，可以先核对再导入。</span>${btn('move','查看记录','text')}</section>`:''}
@@ -773,11 +839,11 @@ function wirePricing(t){
 function unpricedBill(t){
  const ready=t.billing==='hourly'&&t.hourlyRate!==null
  return `<div class="greet"><div><h1>这单的账</h1><p class="sub">${escapeText(t.region.city)} · ${escapeText(t.title)} · ${dayLabel(t.date)}</p></div>
- <div class="inline">${ready?btn('quote','服务报价','plain','copy'):''}${btn('expense','记垫付','plain','plus')}</div></div>
+ <div class="inline">${ready?btn('quote','服务报价','plain','copy'):''}${btn('quickBill','记一笔','primary','plus')}</div></div>
  <div class="layout accounts"><section class="card"><div class="row"><h2>${icon('bill')}${ready?'待确认计费时长':pendingPriceLabel(t)}</h2><span class="tag">${t.region.currency}</span></div>
  ${ready?`<div class="rate-line">${rateLabel(t)}</div>`:''}
  <p class="sub">${t.billing==='hourly'?'预留 '+range(t)+'，仅用于排档期。确认实际计费时长后，再计算服务费和应收。':'谈好费用后再填，就能算出剩余应收金额。'}</p>
- <div class="pair">${btn('setFee',ready?'确认计费时长':'填写费用','primary',ready?'clock':'edit')}${btn('paid','记收款','plain','edit')}</div>
+ <div class="pair">${btn('setFee',ready?'确认计费时长':'填写费用','primary',ready?'clock':'edit')}${btn('receive','记收款','plain','plus')}</div>
  ${t.paid?`<div class="ledger">已收款（不含定金）<span>${money(t.paid,t)}</span></div>`:''}
  ${t.expenses.map((item,i)=>`<div class="ledger"><span>${escapeText(item.label)} · ${item.own?'自用':'垫付'}</span><span>${money(item.money,t)}</span>${glyph('entry:'+i,'edit','编辑'+item.label)}</div>`).join('')}
  </section>${depositCard(t)}</div>`
@@ -810,12 +876,12 @@ function bill(t){
  ${t.extras.map(line=>row('已确认延长 '+line.minutes+' 分钟',money(line.money))).join('')}
  ${costs(false)}${row('已收款（不含定金）',(t.paid?'− ':'')+money(t.paid))}${t.deposit.applied?row('定金已抵扣','− '+money(t.deposit.applied)):''}
  ${preview||`<div class="amount"><strong>${amount>0?(pending(t)?'处理定金前待收':'还需收取'):amount<0?'应退还':pending(t)?'费用已清，定金待处理':'已经结清'}</strong><b>${money(Math.abs(amount))}</b></div>`}
- <div class="pair">${btn('paid','记收款','plain','edit')}${btn('statement','账单明细','primary','copy')}</div>
+ <div class="pair">${btn('receive','记收款','plain','plus')}${btn('statement','账单明细','primary','copy')}</div>
  ${t.done||hourly?'':`<details class="jp"><summary>双方已谈妥延长时间</summary><div class="pair">${btn('offer','记下约定','secondary','clock')}${t.extras.length?btn('undoExtra','撤销上次记录','plain'):''}</div></details>`}</section>`
  const personal=`<section class="card"><div class="row"><h2>${icon('lock')}自己的收支</h2><span class="only">仅自己</span></div>${row('陪同服务费',money(t.price+extCost(t)))}${costs(true)}${row('扣除个人花费后',money(t.price+extCost(t)-spent(t,true)))}<p class="sub">不把代客垫付算成收入。</p>
  <div class="pair">${btn('own','记个人花费','secondary','plus')}</div></section>`
  return `<div class="greet"><div><h1>这单的账</h1><p class="sub">${escapeText(t.region.city)} · ${escapeText(t.title)} · ${dayLabel(t.date)} · ${hourly?'预留 ':''}${range(t)}</p></div>
- <div class="inline">${btn('quote','服务报价','plain','copy')}${btn('expense','记垫付','primary','plus')}</div></div>
+ <div class="inline">${btn('quote','服务报价','plain','copy')}${btn('quickBill','记一笔','primary','plus')}</div></div>
  <div class="layout accounts"><div class="stack">${pending(t)?depositCard(t):''}${balance}${pending(t)?'':depositCard(t)}</div>${personal}</div>`
 }
 
@@ -843,10 +909,10 @@ function form(title,fields,submit,onSubmit,alt=''){
 }
 function changed(message='',top=false,...features){
  sheet.close()
- save(...features);render()
+ saveChange(message,...features);render()
  if(top)window.scrollTo(0,0)
  if(!account&&!storageOk)tell(guestWarning())
- else if(message)tell(message)
+ else if(!account&&message)tell(message)
 }
 function confirmAction(title,description,submit,callback){
  form(title,`<p>${escapeText(description)}</p>`,submit,callback,btn('close','先等等','plain'))
@@ -861,8 +927,8 @@ function asText(t,mode){
  const schedule=hourly?(mode==='share'?'预计 '+range(t):time(t.start)+' 碰面'):range(t)
  const items=[`${t.title} · ${dayLabel(t.date)}`,`${t.region.city}当地时间 ${schedule}，${t.people} 人`]
  if(mode==='share'){
-   items.push('', '碰面地点 · '+meetPlace(t))
-   if(t.stops[0].text&&t.stops[0].text!=='集合地点')items.push(t.stops[0].text)
+   items.push('',needsMeeting(t)?'碰面地点稍后再确认。':'碰面地点 · '+meetPlace(t))
+   if(!needsMeeting(t)&&t.stops[0].text&&t.stops[0].text!=='集合地点')items.push(t.stops[0].text)
    items.push('',...t.stops.slice(1).filter(line=>!line.skip).map(line=>line.title+(line.text?' · '+line.text:'')),'','路线可以随时商量，有特别想去的地方，提前告诉我就好。')
  }else{
    if(hourly){
@@ -898,8 +964,37 @@ function blockEditor(item,region=db.region){
  },item?btn('removeBlock:'+item.id,'移除','plain'):'')
 }
 
-function tripEditor(t,source,fromPlace){
- const seed=Book.tripDraft(db,source)
+function checkCommute(slot,t,extending=false){
+ if(!db.defaults.buffer)return true
+ const node=sheet.querySelector('form'),old=node.querySelector('#commute')
+ const warning=Intake.commute(allowed(availabilityEntries()),slot,db.defaults.buffer,t?.id,extending)
+ const stamp=JSON.stringify([slot.date,slot.region.zone,slot.start,slot.end,warning])
+ if(warning&&old?.dataset.stamp===stamp&&old.querySelector('input').checked)return true
+ old?.remove()
+ if(!warning)return true
+ const {message}=warning,suggested=t?.extras?.length?null:warning.suggested
+ const adjust=suggested?`<button type="button" class="plain wide">调整为 ${time(suggested.start)} – ${time(suggested.end)}</button>`:''
+ const error=node.querySelector('.err')
+ error.textContent=''
+ error.insertAdjacentHTML('beforebegin',`<div class="tip amber" id="commute" role="alert">${escapeText(message)}${adjust}<label class="check"><input type="checkbox">这次来得及，保持原约定</label></div>`)
+ const notice=get('#commute')
+ notice.dataset.stamp=stamp
+ node.oninput=event=>{
+  if(['date','start','end','zone','city','preset','until'].includes(event.target.name))notice.remove()
+ }
+ if(suggested)notice.querySelector('button').onclick=()=>{
+  node.elements.start.value=time(suggested.start)
+  node.elements.end.value=time(suggested.end)
+  if(node.elements.chat)node.elements.start.dispatchEvent(new Event('input',{bubbles:true}))
+  notice.remove()
+  node.elements.start.scrollIntoView({block:'center'})
+ }
+ notice.scrollIntoView({block:'center'})
+ return false
+}
+
+function tripEditor(t,source,fromPlace,booking){
+ const seed=booking||Book.tripDraft(db,source)
  if(fromPlace)seed.region=PlaceMaps.draftRegion(seed.region,fromPlace.city)
  const region=t?.region||seed.region
  const kind=t?.kind??seed.kind
@@ -907,8 +1002,8 @@ function tripEditor(t,source,fromPlace){
  const area=`<details class="regionedit"><summary id="regionTitle">城市设置</summary><div class="fields">${regionFields(region)}<p class="meta">更换城市不会改动收款币种。</p></div></details>`
  const name=field('行程名称','title',t?.title||'','text','maxlength="26" placeholder="不填就用碰面地点"')
  const details=`<div class="two trip-name">${name}${field('客人人数','people',t?.people||1,'number','min="1" max="30" required inputmode="numeric"')}</div>`+serviceFields(kind,'trip')
- const meeting=t?'':field('碰面地点','meet',fromPlace?.title||'','text','required maxlength="60" placeholder="车站出口、酒店大堂或商场门口"')+favoritePicker('meet')
- const dateTime=field('日期','date',t?.date||(source||fromPlace?today(region):day),'date','required')+timing(t?.start??source?.start??780,t?.end??source?.end??1020,'预计结束')
+ const meeting=t?'':field('碰面地点（可稍后补）','meet',fromPlace?.title||'','text','maxlength="60" placeholder="车站出口、酒店名，没定就留空"')+favoritePicker('meet')
+ const dateTime=field('日期','date',t?.date||booking?.date||(source||fromPlace?today(region):day),'date','required')+timing(t?.start??source?.start??booking?.start??780,t?.end??source?.end??booking?.end??1020,'预计结束')
  const fee=pricingFields(t,false,seed)
  const route=seed.route.join('\n')
  const extraDeposit=db.defaults.deposit?`<button type="button" class="text suggest" id="suggestedDeposit">已收 ${money(db.defaults.deposit,{region:db.region})}，填入</button>`:''
@@ -916,28 +1011,33 @@ function tripEditor(t,source,fromPlace){
  ${currencyNote()}${amountField('实收定金','deposit','',region.currency).replace('required ','placeholder="没收就留空" ')}${extraDeposit}${depositPlan(db.defaults.plan)}
  <label class="check"><input type="checkbox" name="rememberRates">记住这次的收费和定金约定</label><p class="meta">只作下次填写参考，实收定金仍需手动记录。</p></div></details>
  <details class="optional" ${source?'open':''}><summary>人数、服务类型、路线和偏好</summary><div class="fields">${details}${box('想去的地方，每行一站','route',route,Math.max(2000,route.length))}${favoritePicker()}${box('客人偏好（仅自己看）','wish')}</div></details>
- <details class="optional"><summary>从聊天记录填入时间和人数</summary>${box('仅在本机识别日期、时间和人数','chat','',800)}${btn('parse','识别并填入','text','edit')}<div class="meta" id="parsed"></div></details>`
- const review=source?'<p class="tip">请核对路线并填写这次的碰面地点。上次的备注、备选地点、计费时长和收支都已清空。</p>':
-  fromPlace&&region.city!==db.region.city?'<p class="tip">已填入收藏的城市。请核对时区，收费和币种仍按常用设置。</p>':''
+ <details class="optional"><summary>从聊天记录填入时间和人数</summary>${box('仅在本机识别日期、时间和人数','chat','',800)}${btn('parse','识别并填入','text','edit')}<div class="meta" role="status" id="parsed"></div></details>`
+ const review=source?'<p class="tip">请核对路线，碰面地点可以稍后补。上次的备注、备选地点、计费时长和收支都已清空。</p>':
+  fromPlace&&region.city!==db.region.city?'<p class="tip">已填入收藏的城市。请核对时区，收费和币种仍按常用设置。</p>':
+  booking?'<p class="tip">已带入所选时段'+(booking.hourlyRate!==null||booking.price!==null?'和常用报价':'')+'。回复中手动修改的内容请在这里核对。保存后才占用档期。</p>':''
  const fields=t?area+details+dateTime+fee+(planned?'<p class="meta">双方已确认延长，原始时间和费用已锁定。</p>':''):review+area+meeting+dateTime+'<div class="folds">'+extras+'</div>'
  form(t?'编辑行程':source&&route?'复用路线':'新建行程',fields,'保存行程',data=>{
-  const title=data.title||(t?meetPlace(t):data.meet).slice(0,26)
+  const location=t?meetPlace(t):data.meet||pendingPlace
+  const title=data.title||(location===pendingPlace?data.city+'陪同':location).slice(0,26)
+  if(!t&&get('#parsed select'))return '聊天里有多个选择，请先核对，或点「保留手填」。'
   let terms
   try{terms=priceFrom(data,t)}catch(error){return error.message}
   const update={region:regionFrom(data),title,people:Number(data.people),kind:CardOptions.tripKind(data.kind,kind),start:min(data.start),end:min(data.end),date:data.date,...terms}
   if(update.kind.length>CardOptions.tripLimit)return '服务类型最多填写 '+CardOptions.tripLimit+' 字。'
   if(!update.region.city)return '请核对服务城市。'
   if(!account&&update.date<today(update.region))return '访客可以记录今天和以后的行程。补记历史行程请先登录。'
-  if(!title||(!t&&!data.meet))return '请填写碰面地点。'
   if(Book.currencyLocked(t)&&update.region.currency!==region.currency)return '本单已有金额记录，不能变更币种。'
   if(t&&t.deposit.applied&&(update.pricePending||update.price+extCost(t)+1e-7<t.deposit.applied))return '已抵扣金额超过服务费，请先核对定金。'
   if(planned&&['date','start','end','price'].some(key=>t[key]!==update[key]))return '已有双方确认的延长，不能再调整原始时间和报价。'
-  const problem=checkHours(update.date,update.start,update.end+(t?extTime(t):0),t?.id,update.region)
+  const finish=update.end+(t?extTime(t):0)
+  const problem=checkHours(update.date,update.start,finish,t?.id,update.region)
   if(problem)return problem
+  const moved=!t||t.region.zone!==update.region.zone||['date','start','end'].some(key=>t[key]!==update[key])
+  if(moved&&!checkCommute({...update,end:finish},t))return
   const billed=t?Object.keys(terms).some(key=>t[key]!==terms[key])||t.region.currency!==update.region.currency:!terms.pricePending||terms.hourlyRate!==null||Number(data.deposit)>0
   if(t)Object.assign(t,update)
   else{
-    const places=[data.meet,...data.route.split('\n').map(name=>name.trim()).filter(Boolean)]
+    const places=[location,...data.route.split('\n').map(name=>name.trim()).filter(Boolean)]
     if(places.length>10000||places.some(place=>place.length>500))return '每个地点请分行填写，单个地点不超过 500 字。'
     if(data.rememberRates){
      const deposit=data.deposit===''&&db.defaults.currency===data.currency?db.defaults.deposit:Number(data.deposit)||null
@@ -957,6 +1057,12 @@ function tripEditor(t,source,fromPlace){
  wirePricing(t)
  if(!t){
   recordUse('trip_start')
+  const form=sheet.querySelector('form')
+  form.addEventListener('input',event=>{
+   if(!['date','start','end','people'].includes(event.target.name))return
+   const output=get('#parsed')
+   if(output.textContent&&!output.querySelector('select'))output.textContent=tripInputSummary(form.elements)
+  })
   wireFavoritePicker('meet','meet')
   wireFavoritePicker('route')
   const suggestion=get('#suggestedDeposit')
@@ -969,23 +1075,45 @@ function tripEditor(t,source,fromPlace){
  if(planned)for(const name of ['date','start','end','price'])sheet.querySelector('[name="'+name+'"]').readOnly=true
 }
 
+function tripInputSummary(fields){
+ const {date,start,end,people}=fields
+ return '当前填写 '+[date.value,(start.value||'待填')+'–'+(end.value||'待填'),people.value?people.value+' 人':''].filter(Boolean).join(' · ')+'。请核对后再保存。'
+}
+
 function parseChat(){
  const fields=sheet.querySelector('form').elements
- const str=fields.chat.value.replaceAll('：',':')
- const date=str.match(/(?:(\d{4})[-年/])?(\d{1,2})[月/-](\d{1,2})日?/)
- const times=[...str.matchAll(/(?:^|[^0-9])([01]?\d|2[0-3]):([0-5]\d)/g)]
- const count=str.match(/(\d{1,2})\s*(?:位|人)/)
- const done=[]
- if(date){
-   const candidate=(date[1]||(fields.date.value||today()).slice(0,4))+'-'+two(+date[2])+'-'+two(+date[3])
-   if(Number.isFinite(when(candidate).getTime())&&dayKey(when(candidate))===candidate){fields.date.value=candidate;done.push('日期')}
+ const now=today({zone:fields.zone.value})
+ const {dates,times,people}=Intake.chat(fields.chat.value,now,fields.date.value)
+ const output=get('#parsed'),done=[]
+ output.innerHTML=''
+ function choose(label,values,assign,display=String){
+  if(!values.length)return
+  function apply(value){get('#commute')?.remove();assign(value);done.push(label)}
+  if(values.length===1){apply(values[0]);return}
+  output.insertAdjacentHTML('beforeend',selectField('请核对'+label,'chatChoice',[['','请选择'],...values.map((v,i)=>[String(i),display(v)]),['skip','保留手填']],''))
+  const control=output.lastElementChild.querySelector('select')
+  control.required=true
+  control.onchange=()=>{
+   if(!control.value)return
+   if(control.value!=='skip')apply(values[+control.value])
+   control.parentElement.remove()
+   summary()
+  }
  }
- times.slice(0,2).forEach((match,index)=>{
-   fields[index?'end':'start'].value=two(+match[1])+':'+match[2]
-   done.push(index?'结束时间':'开始时间')
+ function summary(){
+  if(output.querySelector('select'))return
+  output.textContent=done.length?'已带入'+done.join('、')+'。'+tripInputSummary(fields):'请手动核对日期、时间和人数。'
+  sheet.querySelector('.err').textContent=''
+ }
+ choose('日期和年份',dates,date=>{fields.date.value=date},date=>date+(date<now?'（补录）':''))
+ choose('时间',times,slot=>{
+  const [start,end]=slot.split('–')
+  fields.start.value=start
+  if(end)fields.end.value=end
  })
- if(count&&+count[1]>0&&+count[1]<=30){fields.people.value=count[1];done.push('人数')}
- get('#parsed').textContent=done.length?'已带入'+done.join('、')+'。请核对年份和时段。':'还没识别到，请手动填写。'
+ choose('人数',people,n=>{fields.people.value=n},n=>n+' 人')
+ summary()
+ fields.chat.oninput=()=>{output.textContent='聊天有改动，请重新识别或手动核对。'}
 }
 
 
@@ -1018,7 +1146,9 @@ function expenseEditor(t,own,i){
  const current=t.expenses[i]
  form(own?'记个人花费':'记代客垫付',`<p class="tip">${own?'只有自己能看到，不会向客人收取。':'只记客人同意报销的金额，会显示在共同账单上。'}</p>`+
  field('项目','label',current?.label||'','text','required maxlength="32"')+amountField('金额','money',current?.money??''),'记好了',data=>{
-   if(!data.label||Number(data.money)===0)return '请写清项目和实际金额。'
+   if(!data.label||Number(data.money)<=0)return '请写清项目和实际金额。'
+   if(!current&&t.expenses.length>=10000)return '本单费用记录已达上限，请先整理。'
+   try{Book.pricing('fixed',t.region.currency,Number(data.money))}catch(error){return error.message}
    const row={label:data.label,own,money:Number(data.money)}
    if(current)Object.assign(current,row)
    else t.expenses.push(row)
@@ -1032,8 +1162,10 @@ function recordExtension(t){
    modal('后面已有安排',`<p>后面已有安排，可以把没逛完的地点留给客人。</p><div class="pair">${btn('close','关闭','plain')}${btn('places','选地点','primary')}</div>`)
    return
  }
- form('记下已谈妥的时间',`<p class="tip">原定 ${time(end(t))} 结束。${later(t)?'考虑下一段安排，最晚可以到 '+time(emptyTime(t))+'。':''}这里只记账，不会扣款。</p>`+
- field('新的结束时间','until',time(end(t)+Math.min(30,available)),'time','required')+
+ const hasNext=!!later(t),room=available-db.defaults.buffer
+ const next=hasNext?'下一段安排从 '+time(emptyTime(t))+' 起占用。'+(db.defaults.buffer?(room>0?'留足路程建议在 '+time(end(t)+room)+' 前结束。':'延长会占用常用预留时间。'):''):''
+ form('记下已谈妥的时间',`<p class="tip">原定 ${time(end(t))} 结束。${next}这里只记账，不会扣款。</p>`+
+ field('新的结束时间','until',time(end(t)+Math.min(30,hasNext&&room>0?room:available)),'time','required')+
  amountField('额外费用，可填 0','money')+
  '<label class="check"><input type="checkbox" required name="agreed">已和客人说好时间及费用</label>','记入账单',data=>{
     const finish=min(data.until)
@@ -1041,6 +1173,7 @@ function recordExtension(t){
     if(issue)return issue
     if(finish<=end(t))return '请填写原定时间之后的结束时间。'
     if(finish>emptyTime(t))return '这会占用下一段安排或预留的通勤时间。'
+    if(!checkCommute({...t,end:finish},t,true))return
     t.extras.push({minutes:finish-end(t),money:+data.money})
     changed('已按约定更新账单',false,'bill')
  })
@@ -1165,7 +1298,7 @@ function profileEditor(previous){
   defaultsEditor(()=>profileEditor(draft),false,true)
  }
 }
-const availabilityEntries=()=>[...db.trips,...db.blocks].filter(row=>!isDemo(row.id))
+const availabilityEntries=()=>[...db.trips,...db.blocks].filter(row=>!row.cancelled&&!isDemo(row.id))
 function availability(previous,mode='poster'){
  const reply=mode==='reply'
  if(!previous)recordUse(reply?'reply_start':'poster_start')
@@ -1176,11 +1309,13 @@ function availability(previous,mode='poster'){
  const hourly=defaults.billing==='hourly'
  const value=hourly?defaults.hourlyRate:defaults.price
  const quote=value==null?'':hourly?'每小时 '+money(value,{region})+'，按双方确认的实际时长计费。':'一口价 '+money(value,{region})+'。'
- const initialDate=page==='plan'&&day>today()?day:today()
- let period=previous?.period||(initialDate>today()?'custom':'recent')
+ let focused=previous?.focused||(page==='plan'&&day>today()?day:'')
+ let period=previous?.period||(focused?'day':'recent')
  let options=[]
  const periods=[['recent','未来 7 天'],['next','下周'],['custom','自选日期']]
- const offer=quote?`<label class="check reply-rate"><input type="checkbox" name="rate" ${previous?.rate===false?'':'checked'}>附上报价 · ${escapeText(quote)}</label>`:'<p class="meta">尚未设置常用报价，可以在回复里直接补充。</p>'
+ const minimum=durationLabel(defaults.minMinutes)+'起约'
+ const offer=(quote?`<label class="check reply-rate"><input type="checkbox" name="rate" ${previous?.rate===false?'':'checked'}>附上报价 · ${escapeText(quote)}</label>`:'<p class="meta">尚未设置常用报价，可以在回复里直接补充。</p>')+
+ `<label class="check reply-rate"><input type="checkbox" name="showMinimum" ${previous?.showMinimum?'checked':''}>注明 ${minimum}</label>`
  const service=reply?'':serviceFields(previous?.kind??profile.offer?.kind??'城市散步 · 购物陪同')+
  `<div class="public-info"><label class="check"><input name="include" type="checkbox" ${include?'checked':''}>在卡片和小红书配文中介绍我</label>
  <p class="meta" id="introHint" ${include?'hidden':''}>勾选后可以套用介绍模板，也可以自己写。</p>
@@ -1192,11 +1327,15 @@ function availability(previous,mode='poster'){
   <div class="row"><strong>${escapeText(region.city)} · ${local}</strong><button type="button" class="text" id="slotPrefs">${icon('tune',16)}常用设置</button></div>
   <p class="meta">${time(defaults.start)} – ${time(defaults.end)} · 至少 ${durationLabel(defaults.minMinutes)}${defaults.buffer?' · 前后各留 '+defaults.buffer+' 分钟':''}</p>
   <div class="slot-periods" role="group" aria-label="日期范围">${periods.map(([key,title])=>`<button type="button" data-period="${key}">${title}</button>`).join('')}</div>
+  ${focused?'<button type="button" class="text wide" data-period="day"></button>':''}
   <div id="slotChoices"></div>
  </div>${reply?offer:service}`,reply?'预览回复':'生成可约卡',data=>{
   const slots=selected().sort(Availability.byStart)
   const issue=Availability.check(db,availabilityEntries(),slots)
   if(issue)return issue
+  if(data.showMinimum&&slots.some(s=>s.end-s.start<defaults.minMinutes)){
+   return '所选时段中有短于起约时长的空档。请调整时间，或取消勾选「注明 '+minimum+'」。'
+  }
   if(!reply){
    const services=CardOptions.parts(data.kind)
    if(!services.length)return '请选择或填写想提供的服务。'
@@ -1205,8 +1344,8 @@ function availability(previous,mode='poster'){
    data.kind=services.join(' · ')
    if(data.kind.length>CardOptions.limit)return '服务名称较长，精简一下再生成吧。'
   }
-  const draft={...data,period,slots,rate:quote?!!data.rate:undefined,originalIntro:originalIntro?.()}
-  if(reply)availabilityReply(draft,draft.rate?quote:'')
+  const draft={...data,period,focused,slots,rate:quote?!!data.rate:undefined,originalIntro:originalIntro?.()}
+  if(reply)availabilityReply(draft,(draft.rate?quote:'')+(data.showMinimum?minimum+'。':''))
   else poster(draft)
  })
  const node=sheet.querySelector('form'),choices=get('#slotChoices')
@@ -1232,18 +1371,24 @@ function availability(previous,mode='poster'){
  }
  function customSlot(date){
   const [first]=Availability.suggest(db,availabilityEntries(),date)
-  return first||{date,start:defaults.start,end:defaults.end}
+  return first||{date}
  }
  function renderSlots(picked){
   error.textContent=''
   for(const button of node.querySelectorAll('[data-period]'))button.setAttribute('aria-pressed',String(button.dataset.period===period))
+  if(focused){
+   const focusButton=node.querySelector('[data-period=day]')
+   focusButton.className=(period==='day'?'secondary':'text')+' wide'
+   focusButton.textContent='只看 '+dayLabel(focused)
+  }
   if(period==='custom'){
-   if(!picked.length)picked=[options[0]||customSlot(initialDate)]
+   if(!picked.length)picked=[options[0]||customSlot(focused||today())]
    choices.innerHTML=`<p class="meta">可在常用时段外另选，仍会核对已占用和预留的时间。</p>`+
     picked.map((slot,i)=>`<div class="manual-slot">
      <div class="row">${field('日期','date',slot.date,'date',`min="${today()}" max="9999-12-31" required`)}
      ${picked.length>1?`<button type="button" class="text" data-remove="${i}" aria-label="移除时段 ${i+1}">移除</button>`:''}</div>
-     ${timing(slot.start,slot.end)}</div>`).join('')+
+     ${Number.isFinite(slot.start)&&Number.isFinite(slot.end)?timing(slot.start,slot.end):
+      '<div class="two">'+field('开始','start',Number.isFinite(slot.start)?time(slot.start):'','time','required')+field('结束','end',Number.isFinite(slot.end)?time(slot.end):'','time','required')+'</div>'}</div>`).join('')+
     (picked.length<Availability.maxSlots?`<button type="button" class="text wide" id="slotAdd">${icon('plus',16)}再加一个时段</button>`:'')
    for(const button of choices.querySelectorAll('[data-remove]'))button.onclick=()=>renderSlots(selected().filter((s,i)=>i!==+button.dataset.remove))
    const add=choices.querySelector('#slotAdd')
@@ -1255,8 +1400,21 @@ function availability(previous,mode='poster'){
    }
    return
   }
-  options=Availability.suggest(db,availabilityEntries(),period)
+  const entries=availabilityEntries()
+  options=Availability.suggest(db,entries,period==='day'?focused:period)
   if(!options.length){
+   if(period==='day'){
+    let next=''
+    for(let i=1;i<=7;i++){
+     const date=dayKey(when(focused,i))
+     if(date<=focused)break
+     if(Availability.suggest(db,entries,date).length){next=date;break}
+    }
+    choices.innerHTML='<p class="tip">当天没有符合接单时长和预留时间的空档。可点「自选日期」另填。</p>'+
+     (next?`<button type="button" class="text wide" id="nextOpen">看下一个可约日 · ${dayLabel(next)}</button>`:'')
+    if(next)get('#nextOpen').onclick=()=>{focused=next;renderSlots([])}
+    return
+   }
    choices.innerHTML='<p class="tip">这几天没有符合设置的空档。可以换个日期，或调整常用设置。</p>'
    return
   }
@@ -1295,7 +1453,7 @@ function availability(previous,mode='poster'){
   renderSlots(picked)
  }
  function editHours(pricing=false){
-  const current={...Object.fromEntries(new FormData(node)),period,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
+  const current={...Object.fromEntries(new FormData(node)),period,focused,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
   defaultsEditor(()=>availability(current,mode),false,pricing===true)
  }
  if(!reply)get('#offerPrefs').onclick=()=>editHours(true)
@@ -1320,12 +1478,29 @@ async function copyAvailability(editor,feedback,slots,feature){
  feedback.textContent=ok?'已复制，发送前记得核对时间。':'已选中文字，长按即可复制。'
 }
 function availabilityReply(data,quote){
- const text=Availability.reply(db.region,availabilityWindows(data.slots),quote)
+ const windows=availabilityWindows(data.slots)
+ const text=Availability.reply(db.region,windows,quote)
+ const multiple=windows.length>1
+ const pick=multiple?selectField('客人选定的时段','confirmedSlot',[['','请选择'],...windows.map((s,i)=>[String(i),data.slots[i].date+' '+s.start+'–'+s.end])],''):''
  modal('给客人的回复',`<p class="sub">核对时间与报价，可以直接修改。不会占用档期。</p>
   <textarea aria-label="可编辑回复" class="copybox" id="replyDraft" rows="10">${escapeText(text)}</textarea>
-  <div class="err" role="status"></div><div class="pair">${btn('changeSlots','重选时段','plain','cal')}${btn('copyReply','复制回复','primary','copy')}</div>`)
+  <div class="err" role="status"></div><div class="pair">${btn('changeSlots','重选时段','plain','cal')}${btn('copyReply','复制回复','primary','copy')}</div>
+  <div class="divider"></div>${pick}
+  <button type="button" id="bookSlot" class="text wide">${icon('plus',16)}${multiple?'按所选时段新建行程':'客人确认了，按这个时段新建'}</button>`)
  get('[data-do=changeSlots]').onclick=()=>availability(data,'reply')
  get('[data-do=copyReply]').onclick=()=>copyAvailability(get('#replyDraft'),sheet.querySelector('.err'),data.slots,'reply_copy')
+ const start=get('#bookSlot'),choice=get('[name=confirmedSlot]')
+ if(multiple){
+  start.disabled=true
+  choice.onchange=()=>{start.disabled=choice.value===''}
+ }
+ start.onclick=()=>{
+  const slot=data.slots[multiple?choice.value:0]
+  if(!slot)return
+  const issue=Availability.check(db,availabilityEntries(),[slot])
+  if(issue){sheet.querySelector('.err').textContent=issue;return}
+  tripEditor(null,null,null,Intake.booking(db,slot,data.rate))
+ }
 }
 function poster(data){
  const windows=availabilityWindows(data.slots)
@@ -1454,6 +1629,7 @@ async function action(command){
  if(key==='replyStart'){availability(undefined,'reply');return}
  if(key==='reuse'&&account&&t&&Book.isPast(t)&&!isDemo(t.id)){tripEditor(null,t);return}
  if(key==='favorites'){favoriteList();return}
+ if(t&&i===0&&['placeMap','copyPlace','savePlace'].includes(key)&&needsMeeting(t)){meetingEditor(t);return}
  if((key==='placeMap'||key==='savePlace')&&t?.stops[i]){
   const title=i===0?meetPlace(t):t.stops[i].title
   const {city,zone,map}=t.region
@@ -1523,9 +1699,10 @@ async function action(command){
  if(key==='visited'&&t&&!t.done&&i>0&&t.stops[i]&&!t.stops[i].skip){
   const stop=t.stops[i]
   stop.done=!stop.done
-  save('trip');render()
+  const message=stop.done?'已标记到过，再点可撤销':'已撤销到过标记'
+  saveChange(message,'trip');render()
   get('[data-do="visited:'+i+'"]')?.focus({preventScroll:true})
-  tell(!account&&!storageOk?guestWarning():stop.done?'已标记到过，再点可撤销':'已撤销到过标记')
+  if(!account)tell(storageOk?message:guestWarning())
   return
  }
  if(key==='meetText'){meetText(t);return}
@@ -1546,10 +1723,10 @@ async function action(command){
  if(key==='finish'){
    const reminder=CardOptions.serviceHints(t.kind).finish
    const count=tasks(t).filter(task=>!task.done).length
-   modal('分别前',`${t.billing==='hourly'&&t.pricePending?`<div class="tip settlement">按小时计费，实际时长还没确认。${btn('tab:bill','核对本单费用','text wide','clock')}</div>`:depositNote(t)}<p class="tip amber">${escapeText(reminder)}</p>
+   modal('分别前',`${QuickBill.review(t)}<p class="tip amber">${escapeText(reminder)}</p>
    <div class="pair">${btn('return','做回程卡','secondary','train')}${btn('places','留几个地点','secondary','map')}</div>
    <div class="divider"></div><p class="sub">${count?'还有 '+count+' 件待办，结束后会继续保留。':''}结束只做标记，不会改动费用。</p>
-   ${account?'':`<div class="tip calm">结束后要登录并导入访客记录才能回看。可以先把账对好，再安心收工。${btn('tab:bill','先看本单账单','text wide','bill')}</div>`}
+   ${account?'':'<div class="tip calm">结束后要登录并导入访客记录才能回看。可以先把账对好，再安心收工。</div>'}
    <div class="pair">${btn('close','返回','plain')}${btn('finishNow','已道别，收好行程','primary')}</div>`)
    return
  }
@@ -1582,17 +1759,23 @@ async function action(command){
  if(!account&&page==='plan'&&day<today()&&key==='newTrip'){signInForHistory();return}
  if(key==='newTrip'&&page!=='plan')day=today()
  if(key==='newTrip'||key==='editTrip'){tripEditor(key==='editTrip'?t:null);return}
- if(key==='cancelTrip'){
-  if(pending(t)){modal('还有定金待处理',depositNote(t)+'<p class="meta">请先核对定金记录，再移除行程。</p>');return}
-
-  confirmAction('移除这条行程？','这条行程和它的费用记录将一起移除，不会发送消息。','确认移除',()=>{db.trips=db.trips.filter(item=>item.id!==t.id);db.id=allowed(db.trips).find(item=>!isDemo(item.id))?.id||'';page=startPage();day=t.date;changed('已移除，档期重新开放',true,'trip')});return
+ if(key==='cancelTrip'){cancelTrip(t);return}
+ if(key==='deleteMistake'&&!t.done&&!pending(t)){
+  confirmAction('彻底删除这条误录？','「'+t.title+'」及其费用和退款记录将一起删除，无法恢复。正常取消请返回并选择保留账目。','确认删除误录',()=>{
+   db.trips=db.trips.filter(item=>item.id!==t.id)
+   db.id=''
+   page=startPage()
+   day=t.date
+   changed('已删除误录',true,'trip')
+  });return
  }
  if(key==='parse'){parseChat();return}
  if(key==='available'){availability();return}
  if(key==='profile'){profileEditor();return}
+ if(key==='quickBill'){QuickBill.menu(t);return}
  if(key==='entry'||key==='expense'||key==='own'){expenseEditor(t,key==='entry'?t.expenses[i].own:key==='own',i);return}
  if(key==='removeExpense'){confirmAction('移除这笔记录？','收支会随之重新计算。','确认移除',()=>{t.expenses.splice(i,1);changed('明细已更新',false,'bill')});return}
- if(key==='paid'){form('记录已收款',`<p class="tip">只填普通收款的累计金额。单独登记的定金、已抵扣的定金都不用再填。</p>`+amountField('累计收款，不含定金','paid',t.paid),'保存',data=>{t.paid=Number(data.paid);changed('已收金额已更新',false,'bill')});return}
+ if(key==='receive'||key==='paid'){QuickBill.payment(t,key==='paid');return}
  if(key==='offer'&&t.billing==='fixed'){recordExtension(t);return}
  if(key==='undoExtra'&&t.extras.length){
    const last=t.extras.at(-1)

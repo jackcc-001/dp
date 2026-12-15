@@ -1,0 +1,131 @@
+'use strict'
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const {readFileSync}=require('node:fs')
+const {join}=require('node:path')
+const {runInNewContext}=require('node:vm')
+const Book=require('../public/book')
+const CardOptions=require('../public/card-options')
+const source=['organizer','quick-bill','app'].map(name=>readFileSync(join(__dirname,'../public',name+'.js'),'utf8')).join('\n')
+
+// 用真实的按钮分发、表单提交回调和账本算法，仅替换弹窗容器及存储。
+function screen(props={},currency='CNY'){
+ const raw={id:'booking',date:'2026-12-15',title:'测试 <站前>',kind:'陪同',people:1,region:{...Book.japan,currency},
+  start:600,end:900,stops:[{title:'站前'}],price:300,expenses:[],extras:[],paid:0,...props}
+ const db=Book.read({...Book.blank(),trips:[raw]})
+ const input={step:10**-Book.digits(currency),value:''},preview={},sheet={addEventListener(){}}
+ const ui={input,preview,calls:[],t:db.trips[0]}
+ const nodes={'[name=paid]':input,'#receivedPreview':preview,'#sheet':sheet}
+ const document={querySelector:key=>nodes[key],addEventListener(){}}
+ return runInNewContext(source+`
+  changed=(message,top,...features)=>{ui.calls.push(features.join(','))}
+  modal=(title,html)=>{Object.assign(ui,{title,html})}
+  form=(title,html,label,submit,alt)=>{Object.assign(ui,{title,html,label,submit,alt})}
+  Object.assign(ui,{action,bill:()=>bill(trip()),statement:()=>asText(trip(),'statement')})
+ `,{Book,CardOptions,db,ui,account:'testing',document,hosted:false,setInterval(){},HomeScreen:{renderBanner(){}},boot:async()=>{}})
+}
+
+test('时长待确认时也能分别记垫付和自费，客人账单不带个人支出',async()=>{
+ const ui=screen({...Book.pricing('hourly','CNY',100)})
+ assert.match(ui.bill(),/记一笔/)
+ await ui.action('quickBill')
+ assert.match(ui.html,/客人报销[\s\S]*自己花[\s\S]*收到款项/)
+ assert.match(ui.html,/测试 &lt;站前&gt;/)
+ await ui.action('own')
+ assert.equal(ui.submit({label:'自己车费',money:'20'}),undefined)
+ await ui.action('expense')
+ assert.ok(ui.submit({label:'门票',money:'40.001'}))
+ ui.submit({label:'门票',money:'40'})
+ assert.deepEqual(ui.calls,['bill','bill'])
+ assert.deepEqual(Book.totals(ui.t),{fee:null,credit:0,pending:0,due:null,advanced:40})
+ Object.assign(ui.t,Book.pricing('hourly','CNY',100,180))
+ assert.equal(Book.totals(ui.t).due,340)
+ assert.match(ui.statement(),/门票 40 元人民币/)
+ assert.doesNotMatch(ui.statement(),/自己车费/)
+ assert.match(ui.bill(),/自己车费/)
+})
+
+test('普通收款在原累计上加本次金额，只记一次，定金和旧单保持原义',async()=>{
+ const ui=screen({paid:0.1,deposit:{amount:100,plan:'applied',log:[]}})
+ Book.settle(ui.t,'applied',50)
+ const deposit=structuredClone(ui.t.deposit)
+ await ui.action('receive')
+ assert.match(ui.html,/本次收到/)
+ assert.match(ui.alt,/改累计额/)
+ ui.input.value='0.2'
+ ui.input.oninput()
+ assert.match(ui.preview.textContent,/保存后累计 0.3 元人民币/)
+ assert.equal(ui.t.paid,0.1)
+ ui.submit({paid:'0.2'})
+ assert.equal(ui.t.paid,0.3)
+ assert.match(ui.submit({paid:'0.2'}),/重新打开/)
+ assert.equal(ui.calls.length,1)
+ const reopened=Book.read({...Book.blank(),trips:[structuredClone(ui.t)]}).trips[0]
+ assert.equal(reopened.paid,0.3)
+ assert.deepEqual(reopened.deposit,deposit)
+ assert.equal(Book.totals(reopened).due,249.7)
+ await ui.action('paid')
+ assert.match(ui.html,/覆盖原累计额/)
+ ui.submit({paid:'0'})
+ assert.equal(ui.t.paid,0)
+ assert.deepEqual(ui.t.deposit,deposit)
+})
+
+test('收款拒绝非正金额、多余小数和超限累计，按本单币种显示多收',async()=>{
+ const ui=screen({paid:250},'JPY')
+ await ui.action('receive')
+ for(const paid of ['','-100','0','NaN','0.1','9999750'])assert.ok(ui.submit({paid}),paid)
+ assert.equal(ui.calls.length,0)
+ assert.equal(ui.t.paid,250)
+ ui.input.value='100'
+ ui.input.oninput()
+ assert.match(ui.preview.textContent,/累计 350 日元，多收 50 日元/)
+ ui.submit({paid:'100'})
+ assert.equal(Book.totals(ui.t).due,-50)
+})
+
+test('分别前同屏核对未定时长、待处理定金、实收和垫付，结束不改账',async()=>{
+ const ui=screen({...Book.pricing('hourly','CNY',100),paid:55,deposit:{amount:100,plan:'applied',log:[]},
+  expenses:[{label:'门票',money:40,own:false},{label:'私人花费',money:20,own:true}]})
+ const before=structuredClone(ui.t)
+ await ui.action('finish')
+ assert.match(ui.html,/计费时长<\/dt><dd>待确认/)
+ assert.match(ui.html,/代客垫付<\/dt><dd>40 元人民币/)
+ assert.match(ui.html,/已收款（不含定金）<\/dt><dd>55 元人民币/)
+ assert.match(ui.html,/定金待处理<\/dt><dd>100 元人民币/)
+ assert.match(ui.html,/确认服务费后计算/)
+ assert.match(ui.html,/核对账单/)
+ assert.doesNotMatch(ui.html,/5 小时|500 元|待收|待退|私人花费|20 元人民币/)
+ assert.deepEqual(ui.t,before)
+ await ui.action('finishNow')
+ assert.deepEqual(ui.t,{...before,done:true})
+ assert.deepEqual(ui.calls,['trip'])
+})
+
+test('道别按实际计费分钟及已抵金额计算尾款，未处理定金不预扣',async()=>{
+ const ui=screen({...Book.pricing('hourly','CNY',100,180),deposit:{amount:100,plan:'applied',log:[]},
+  expenses:[{label:'门票',money:40,own:false},{label:'车费',money:20,own:true}]})
+ await ui.action('finish')
+ assert.match(ui.html,/处理定金前待收<\/dt><dd>340 元人民币/)
+ assert.match(ui.html,/定金约好抵扣服务费/)
+ assert.match(ui.html,/计费时长<\/dt><dd>3 小时/)
+ Book.settle(ui.t,'applied',100)
+ await ui.action('finish')
+ assert.match(ui.html,/定金已抵扣<\/dt><dd>100 元人民币/)
+ assert.match(ui.html,/待收<\/dt><dd>240 元人民币/)
+ assert.doesNotMatch(ui.html,/定金待处理/)
+})
+
+test('旧一口价含延长只算一次，退还定金独立列出，明确零时长可结清',async()=>{
+ const ui=screen({extras:[{minutes:30,money:60}],paid:400,deposit:{amount:100,plan:'returned',log:[]}})
+ Book.settle(ui.t,'returned',100)
+ await ui.action('finish')
+ assert.match(ui.html,/服务费（含延长）<\/dt><dd>360 元人民币/)
+ assert.match(ui.html,/定金已退还<\/dt><dd>100 元人民币/)
+ assert.match(ui.html,/待退<\/dt><dd>40 元人民币/)
+ assert.doesNotMatch(ui.html,/计费时长/)
+ const zero=screen(Book.pricing('hourly','CNY',100,0))
+ await zero.action('finish')
+ assert.match(zero.html,/计费时长<\/dt><dd>0 分钟/)
+ assert.match(zero.html,/已结清/)
+})

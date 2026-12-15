@@ -17,6 +17,7 @@ const Availability=(book=>{
   const from=Math.min(...days)-3*864e5,to=Math.max(...days)+3*864e5
   const busy=[]
   for(const entry of entries){
+   if(entry.cancelled)continue
    const stamp=Date.parse(entry.date)
    if(stamp<from||stamp>to)continue
    const start=book.instant(entry.date,Math.max(0,entry.start-(entry.buffer||0)),entry.region)

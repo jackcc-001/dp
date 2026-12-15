@@ -383,6 +383,7 @@ img.preview-img{-webkit-touch-callout:default;user-select:auto}
 .foot-actions button{min-height:42px;gap:5px}
 .foot-actions svg{width:16px}
 footer.wrap{column-gap:16px}
+footer .release{display:inline-block;margin-left:9px;padding-left:9px;border-left:1px solid #bacbc2;line-height:1.1;font-variant-numeric:tabular-nums}
 .feedback-topics{margin:15px 0 18px;padding:0;border:0;display:grid;grid-template-columns:auto 1fr 1.2fr auto;gap:6px;min-width:0}
 .feedback-topics legend{padding:0;margin:0 0 7px;font-size:.9rem;color:#365247;font-weight:550}
 .feedback-topics label{display:block;position:relative;cursor:pointer}

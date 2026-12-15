@@ -245,12 +245,12 @@ function favoriteEditor(item,state={},seed={}){
    if(Object.keys(details).length)place.details=details
    if(item)db.favorites.splice(db.favorites.indexOf(item),1,place)
    else db.favorites.unshift(place)
-   save('favorite')
+   saveChange(state?'':'收藏已更新','favorite')
    FavoritePhotos.discard(photoId)
    render()
    if(!account&&!storageOk){sheet.close();tell(guestWarning());return}
    if(state)favoriteList(item?state:{})
-   else{sheet.close();tell('收藏已更新')}
+   else{sheet.close();if(!account)tell('收藏已更新')}
   }catch(error){if(node.isConnected)dataError(error.message||'保存失败，请重试。')}
   finally{sheet.oncancel=null;locked.forEach(field=>field.disabled=false)}
  }

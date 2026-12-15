@@ -214,6 +214,38 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(saved.book.trips[0].billedMinutes,210)
     assert.equal(saved.book.trips[0].hourlyRate,100)
   })
+  await t.test('只查本人版本，旧页改其他设置仍保留已取消行程，改删原单均拒绝',async()=>{
+    const guest=await request('revision')
+    assert.deepEqual(guest,{account:null,cookie:undefined})
+    const {book,revision,account}=await request('session',null,other)
+    assert.deepEqual(await request('revision',null,other),{account,revision,cookie:undefined})
+    const trip=book.trips[0]
+    Object.assign(trip,{done:true,cancelled:true,
+      deposit:{amount:100,plan:'returned',returned:100,applied:0,log:[{mode:'returned',amount:100,at:1}]},
+      expenses:[{label:'车票',money:10,own:true}]})
+    const change={account,book,revision,cardProfile:1,placeDetails:1}
+    assert.equal((await request('book',{...change,cancellations:1},other)).revision,revision+1)
+    assert.deepEqual(await request('revision',null,other),{account,revision:revision+1,cookie:undefined})
+    const original=(await request('session',null,other)).book.trips[0]
+    assert.equal(original.cancelled,true)
+    delete trip.cancelled
+    book.profile.name='从旧页修改'
+    change.revision++
+    for(const flags of [{},{cardProfile:undefined},{cardProfile:undefined,placeDetails:undefined}]){
+      const result=await request('book',{...change,...flags},other)
+      assert.equal(result.revision,++change.revision)
+      const saved=(await request('session',null,other)).book
+      assert.deepEqual(saved.trips[0],original)
+      assert.equal(saved.profile.name,book.profile.name)
+    }
+    for(const trips of [[],[{...trip,paid:250}],[{...trip,done:false}]]){
+      const result=await request('book',{...change,book:{...book,trips}},other,409)
+      assert.match(result.error,/已取消/)
+    }
+    const restored=await request('session',null,other)
+    assert.equal(restored.revision,change.revision)
+    assert.deepEqual(restored.book.trips,[original])
+  })
   await t.test('运营概览只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
     admin=(await requestAdmin('login',{password:adminPassword})).cookie
     assert.equal((await request('session',null,admin)).account,null)

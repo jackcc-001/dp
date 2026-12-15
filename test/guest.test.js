@@ -23,12 +23,12 @@ function browser(){
    account=signedIn?'testing':''
    db=account?Book.blank():guestBook()
    function changed(){save()}
-   ;({recordUse,clearOldGuestDay,guestDayKey,guestOptOut,save,localStorageAvailable,
+   ;({recordUse,clearOldGuestDay,guestDayKey,guestOptOut,save,localStorageAvailable,status,
      action:accountAction,ui,events,get book(){return db},get warning(){return guestWarning()},
      get unsaved(){return dirty},reread(){db=guestBook()}})`,{
    Book,crypto,localStorage,AbortSignal,navigator:{},signedIn,initial:Book.blank,ui,events,
    window:{addEventListener:(key,fn)=>events[key]=fn},
-   document:{documentElement:{dataset:{server:'1'}},addEventListener(){},createElement:()=>({click(){}})},
+   document:{documentElement:{dataset:{server:'1',version:'8.2.1'}},addEventListener(){},createElement:()=>({click(){}})},
    today:(region=Book.japan)=>Book.wall(region,now).toISOString().slice(0,10),
    get:key=>ui.nodes[key]??={},btn:(key,label)=>key+' '+label,escapeText:String,HomeScreen:{available:()=>false},
    sheet:{querySelector:()=>null,close(){}},tell:msg=>{ui.notice=msg},signInForHistory:()=>ui.locked++,
@@ -44,6 +44,20 @@ function browser(){
  }
  return {storage,localStorage,requests,page,setOnline:value=>{online=value},midnight:()=>{now+=60000}}
 }
+
+test('访客和登录账号的页脚均显示本次加载的版本，刷新状态不重复添加或联网',()=>{
+ const b=browser()
+ for(const signedIn of [false,true]){
+  const p=b.page(signedIn)
+  p.status()
+  p.status()
+  const foot=p.ui.nodes['#foot'].innerHTML
+  assert.match(foot,/当前版本 V8\.2\.1/)
+  assert.equal(foot.split('>V8.2.1<').length,2)
+  assert.match(foot,signedIn?/已保存到账号/:/仅保存在此浏览器/)
+ }
+ assert.equal(b.requests.length,0)
+})
 
 test('访客只在使用功能时上报，当天跨页面去重，次日使用新随机标记',async()=>{
  const b=browser(),first=b.page(),second=b.page()
@@ -103,6 +117,7 @@ test('仅查档期、打开编辑或回复不算访客使用，收藏和成功�
 
 const oldKey='tokyo-techo-1',newKey='tokyo-techo-2',placeKey='tokyo-techo-3'
 const profileKey='tokyo-techo-card-profile'
+const cancelledKey='tokyo-techo-cancelled'
 const offer={kind:'拍照陪同 · 城市散步',terms:'提前一天约好地点',showPrice:true,showMinimum:true}
 const place={id:'garden',city:'东京',title:'庭园',note:'东门见'}
 const placeText={address:'公园路 1 号',category:'景点',tags:['适合拍照','有座位'],pin:true}
@@ -115,6 +130,103 @@ function booking(id,date='2099-12-31'){
 function oldBook(...trips){
  return JSON.stringify({version:3,region:{...Book.japan,currency:'CNY'},profile:{name:'访客',about:''},trips,blocks:[]})
 }
+
+function cancelledTrip(id){
+ return {...booking(id),done:true,cancelled:true,
+  deposit:{amount:100,plan:'returned',applied:0,returned:100,log:[{at:1,mode:'returned',amount:100}]},
+  expenses:[{label:'车票',money:20,own:true}]}
+}
+
+test('访客取消单与旧页隔离，保留收退款，账号核对导入后才上传',async()=>{
+ const b=browser(),guest=b.page()
+ guest.book.trips.push(booking('removed'),booking('active'))
+ guest.book.favorites.push({...place,details:placeDetails})
+ guest.save()
+ const stale=b.page()
+ guest.book.trips[0]=cancelledTrip('removed')
+ guest.book.id='active'
+ guest.save()
+ assert.equal(guest.unsaved,false)
+ const current=JSON.parse(b.storage.get(placeKey))
+ assert.deepEqual(current.trips.map(t=>t.id),['active'])
+ assert.deepEqual(JSON.parse(b.storage.get(cancelledKey)),[cancelledTrip('removed')])
+ stale.book.trips[0].paid=90
+ stale.save()
+ assert.match(stale.warning,/另一页/)
+ current.profile.name='旧页面新增'
+ current.trips.push(booking('later'))
+ b.storage.set(placeKey,JSON.stringify(current))
+ const next=b.page()
+ assert.equal(next.book.profile.name,'旧页面新增')
+ assert.equal(next.book.favorites[0].details.photoId,placeDetails.photoId)
+ assert.deepEqual(Array.from(next.book.trips,t=>t.id),['active','later','removed'])
+ const last=next.book.trips.at(-1)
+ assert.equal(last.cancelled,true)
+ assert.equal(last.deposit.returned,100)
+ assert.equal(last.expenses[0].money,20)
+ assert.equal(Book.visible(next.book.trips,false).length,2)
+ const account=b.page(true)
+ await account.action('move')
+ assert.match(account.ui.prompt,/3 条行程/)
+ assert.equal(b.requests.length,0)
+ account.ui.ok()
+ const request=b.requests[0].body
+ assert.equal(request.cancellations,1)
+ assert.deepEqual(request.book.trips.at(-1),structuredClone(last))
+})
+
+test('访客取消保存失败回退原件，另一页改变归档时禁止覆盖，损坏时不静默清空',()=>{
+ for(const blocked of [cancelledKey,newKey]){
+  const b=browser(),guest=b.page()
+  guest.book.trips.push(booking('one'),booking('two'))
+  guest.save()
+  guest.book.trips[0]=cancelledTrip('one')
+  guest.save()
+  const before=new Map(b.storage)
+  const write=b.localStorage.setItem
+  b.localStorage.setItem=(key,value)=>{if(key===blocked)throw Error('quota');write(key,value)}
+  guest.book.trips[1]=cancelledTrip('two')
+  guest.save('trip')
+  assert.match(guest.warning,/保存失败/)
+  assert.deepEqual(b.storage,before)
+  assert.equal(b.requests.length,0)
+  b.localStorage.setItem=write
+  const stale=b.page()
+  b.storage.set(cancelledKey,'{')
+  stale.save()
+  assert.match(stale.warning,/另一页/)
+  const broken=b.page()
+  broken.save()
+  assert.match(broken.warning,/无法读取/)
+  assert.equal(b.storage.get(cancelledKey),'{')
+ }
+})
+
+test('旧页重新导入重复行程时，档期仍以取消单为准，原件保留并可在登录后核对',async()=>{
+ const b=browser()
+ const duplicate=booking('repeated')
+ b.storage.set(newKey,oldBook(booking('active'),duplicate))
+ b.storage.set(cancelledKey,JSON.stringify([cancelledTrip('repeated')]))
+ const page=b.page()
+ assert.deepEqual(Array.from(Book.visible(page.book.trips,false),t=>t.id),['active'])
+ assert.equal(page.book.trips.at(-1).cancelled,true)
+ page.book.profile.name='修改'
+ page.save()
+ assert.deepEqual(JSON.parse(b.storage.get(newKey)).trips.at(-1),duplicate)
+ assert.equal(b.page().book.profile.name,'修改')
+ await page.action('account')
+ assert.doesNotMatch(page.ui.modal,/另存旧记录/)
+ const account=b.page(true)
+ await account.action('account')
+ assert.match(account.ui.modal,/1 条与已取消行程同编号/)
+ account.ui.nodes['#duplicateBackup'].onclick()
+ const copy=JSON.parse(await account.ui.downloads[0].text())
+ assert.equal(copy.trips.length,1)
+ assert.equal(copy.trips[0].id,'repeated')
+ assert.equal(copy.trips[0].cancelled,undefined)
+ assert.equal(copy.trips[0].deposit.applied,80)
+ assert.equal(b.requests.length,0)
+})
 
 test('新访客和没有常用设置的早期手帖默认三小时，旧访客保存重开保留两小时',()=>{
  const b=browser()

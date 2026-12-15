@@ -73,6 +73,22 @@ test('未确认金额和真正零元分开，未确认的费用不推算净额�
  assert.deepEqual(month.unsettled.map(row=>row.status),['duration','deposit','refund'])
 })
 
+test('取消单保留个人支出入口，不计出勤、时长或应收。待收待退分币种，定金未清不重复计尾款',()=>{
+ const cancelled=fixture('cancelled',{cancelled:true,done:true,expenses:[{label:'车费',own:true,money:210}],
+  ...Book.pricing('hourly','JPY',3000,180)})
+ const empty=Monthly.summarize([cancelled],'2026-12',now)
+ assert.deepEqual([empty.days,empty.count,empty.minutes,empty.unsettled.length,empty.currencies.length],[0,0,0,0,0])
+ assert.equal(empty.cancelled[0].own,210)
+ const cny={...Book.japan,currency:'CNY'}
+ const rows=[cancelled,fixture('due',{paid:150}),fixture('refund',{region:cny,paid:522.25}),
+  fixture('unpriced',{...Book.pricing('hourly','JPY',3000),paid:400}),
+  fixture('hold',{deposit:{amount:200,plan:'applied',log:[]}})]
+ const month=Monthly.summarize(rows,'2026-12',now)
+ assert.deepEqual(month.balances,{JPY:{collect:350,refund:0,pending:200},CNY:{collect:0,refund:22.25,pending:0}})
+ assert.equal(month.count,4)
+ assert.equal(month.unsettled.length,4)
+})
+
 function phone(account){
  const events=[],text=[],elements={}
  const context={

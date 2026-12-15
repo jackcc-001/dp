@@ -215,6 +215,14 @@ function instant(date,minutes,region){
    }
    const ledger=totals(trip)
    check(trip.stops.length&&trip.people&&ledger.pending>=0&&(ledger.fee??0)>=deposit.applied&&trip.end+trip.extras.reduce((sum,r)=>sum+r.minutes,0)<1440)
+   // 取消单是保留原始收支的历史记录，不能隐藏未处理定金。
+   if(t.cancelled!==undefined){
+    check(typeof t.cancelled==='boolean')
+    if(t.cancelled){
+     check(t.done===true&&ledger.pending===0)
+     trip.cancelled=true
+    }
+   }
    return trip
   })
   book.id=book.trips.find(t=>t.id===raw.id)?.id||book.trips[0]?.id||''
@@ -227,6 +235,7 @@ function instant(date,minutes,region){
   return t.done||t.date<wall(t.region,now).toISOString().slice(0,10)
  }
  function state(t){
+  if(t.cancelled)return 'cancelled'
   const {pending,due}=totals(t)
   if(pending>0)return 'deposit'
   if(t.pricePending&&t.billing==='hourly'&&t.hourlyRate!==null)return 'duration'
@@ -238,6 +247,7 @@ function instant(date,minutes,region){
   const key=query.trim().toLowerCase()
   return rows.filter(t=>{
    if(t.id==='sample'||(month&&!t.date.startsWith(month)))return false
+   if(mode==='cancelled'&&!t.cancelled||t.cancelled&&['due','paid','upcoming'].includes(mode))return false
    if(mode==='past'&&!isPast(t,now)||mode==='upcoming'&&isPast(t,now))return false
    if(mode==='due'&&state(t)==='paid'||mode==='paid'&&state(t)!=='paid')return false
    if(!key)return true
@@ -260,6 +270,7 @@ function instant(date,minutes,region){
   return {total,visited,next}
  }
  function tripPhase(t,now=Date.now()){
+  if(t.cancelled)return '已取消'
   if(t.done)return '已结束'
   const localDay=wall(t.region,now).toISOString().slice(0,10)
   if(t.date<localDay)return '过往行程'

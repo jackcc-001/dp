@@ -11,9 +11,17 @@ const Monthly=(()=>{
 
  // 沿用手帖的历史判断，按行程当地日期归月，不更改行程或结算状态。
  function summarize(trips,month,now=Date.now()){
-  const groups=new Map(),days=new Set()
+  const groups=new Map(),days=new Set(),balances=new Map()
   const totals={month,count:0,days:0,timed:0,minutes:0,today:0,future:0,unsettled:[],currencies:[]}
   for(const trip of ledger.list(trips,{month},now)){
+   if(trip.cancelled){
+    // 原报价不作为收入。保留可核对的取消支出，不增加出勤天数、计费时长或待收。
+    if(!totals.cancelled)totals.cancelled=[]
+    const code=trip.region.currency,scale=10**ledger.digits(code)
+    const own=trip.expenses.reduce((sum,e)=>sum+(e.own?Math.round(e.money*scale):0),0)/scale
+    totals.cancelled.push({id:trip.id,date:trip.date,title:trip.title,code,own})
+    continue
+   }
    if(!ledger.isPast(trip,now)){
     if(trip.date===ledger.wall(trip.region,now).toISOString().slice(0,10))totals.today++
     else totals.future++
@@ -23,7 +31,13 @@ const Monthly=(()=>{
    if(!groups.has(code))groups.set(code,{code,count:0,fee:0,own:0,unpriced:0,unsettled:0})
    const group=groups.get(code)
    const scale=10**ledger.digits(code)
-   const {fee}=ledger.totals(trip)
+   const {fee,due,pending}=ledger.totals(trip)
+   if(!balances.has(code))balances.set(code,{collect:0,refund:0,pending:0})
+   const balance=balances.get(code)
+   // 未处理的定金可能用于抵扣。此时不要把原价当作最终尾款。
+   if(pending)balance.pending+=Math.round(pending*scale)
+   else if(due>0)balance.collect+=Math.round(due*scale)
+   else if(due<0)balance.refund+=Math.round(-due*scale)
    group.count++
    totals.count++
    days.add(trip.date)
@@ -42,15 +56,18 @@ const Monthly=(()=>{
    }
   }
   totals.days=days.size
+  totals.balances={}
   for(const group of groups.values()){
    const {code,fee,own,unpriced,count}=group
    const scale=10**ledger.digits(code)
+   const balance=balances.get(code)
+   totals.balances[code]={collect:balance.collect/scale,refund:balance.refund/scale,pending:balance.pending/scale}
    totals.currencies.push({...group,fee:unpriced===count?null:fee/scale,own:own/scale,net:unpriced?null:(fee-own)/scale})
   }
   return totals
  }
 
- function currencySection(group,previous){
+ function currencySection(group,previous,balance){
   const {code,count,fee,own,net,unpriced,unsettled}=group
   const format=value=>Number(value).toLocaleString('zh-CN',{maximumFractionDigits:ledger.digits(code)})
   const name=unit(code)
@@ -71,6 +88,11 @@ const Monthly=(()=>{
     <div><dt>扣除支出后</dt><dd>${net===null?'待补全':format(net)}</dd></div>
    </dl>
    ${unpriced?`<p class="monthly-pending">${unpriced} 单服务费待确认，未计入服务费合计。</p>`:''}
+   ${balance.collect||balance.refund||balance.pending?`<p class="monthly-pending">${[
+    balance.collect?'待收 '+format(balance.collect):'',balance.refund?'待退 '+format(balance.refund):'',
+    balance.pending?'定金待处理 '+format(balance.pending):''
+   ].filter(Boolean).join(' · ')}</p>`:''}
+   ${balance.pending?'<p class="meta">定金未处理的账单暂不合计尾款。</p>':''}
    <p class="meta">${note}</p>
   </section>`
  }
@@ -85,19 +107,25 @@ const Monthly=(()=>{
  }
  function reportBody(result,previous){
   const {count,days,timed,minutes,currencies,unsettled}=result
+  const archived=result.cancelled?`<details class="monthly-review optional"><summary>已取消 · ${result.cancelled.length} 单</summary>
+   <p class="sub">取消的行程不计出勤、收入和支出合计。点开可看原账目。</p>
+   ${result.cancelled.map(item=>`<button type="button" class="record" data-do="invoice:${escapeText(item.id)}">
+    <span class="record-info"><strong>${escapeText(item.title)}</strong><span class="meta">${dayLabel(item.date)}${item.own?' · 个人花费 '+item.own+' '+item.code:''}</span></span>
+    <span class="arrow" aria-hidden="true">›</span></button>`).join('')}</details>`:''
   const remaining=[result.today?'今天还有 '+result.today+' 单未结束':'',result.future?result.future+' 单待出行':''].filter(Boolean).join('，')
   const waiting=remaining?`<p class="meta">${remaining}，暂不计入。</p>`:''
   if(!count)return `<div class="monthly-empty">${icon('leaf',30)}<h3>这个月还没有过往行程</h3>${waiting}
-   <p class="sub">已结束或日期已过的行程会自动汇总在这里。</p></div>`
+   <p class="sub">已结束或日期已过的行程会自动汇总在这里。</p></div>${archived}`
   return `<div class="monthly-stats">
    <div><span>陪同记录</span><strong>${count} 单</strong><small>共 ${days} 天</small></div>
    <div><span>实际计费时长</span><strong>${timed?durationLabel(minutes):'暂无记录'}</strong><small>${timed?timed+' 单已确认':'仅统计已确认时长'}</small></div>
   </div>
   <p class="meta">按当地日期汇总已结束或日期已过的行程。服务费含待收金额。</p>${waiting}
-  ${currencies.map(group=>currencySection(group,previous)).join('')}
-  ${outstanding(unsettled)}
+  ${currencies.map(group=>currencySection(group,previous,result.balances[group.code])).join('')}
+  ${outstanding(unsettled)}${archived}
   <details class="monthly-note optional"><summary>月报怎么算？</summary>
    <p class="sub">服务费含已确认的延长费和待收金额。定金、代客垫付不另计收入。每种币种单独汇总，扣除的只有个人支出。</p>
+   <p class="sub">待收和待退按行程月份核对，包含双方约好的垫付。费用未确认或定金未处理时，先不合计这一单的尾款。</p>
    <p class="sub">每单记一次，同一天的多单合计一天。时长只统计按小时收费且已确认的分钟数。一口价和档期预留时间不计入时长。</p>
   </details>
   <button type="button" class="secondary wide" id="monthlyCard">${icon('share')}生成不含金额的月度小卡</button>`

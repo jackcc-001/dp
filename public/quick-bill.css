@@ -1,0 +1,12 @@
+.quick-entry .welcome-action{padding-inline:10px;margin:0;border-bottom:1px solid var(--edge);border-radius:0}
+.quick-entry .welcome-action[data-do="own"] .welcome-symbol{background:#edf1f9;color:#43637b}
+.quick-entry .welcome-action[data-do="receive"] .welcome-symbol{background:var(--sage);color:var(--green)}
+.quick-entry .wide{margin-top:10px}
+#receivedPreview:empty{display:none}
+.farewell-bill{padding:9px 16px 13px;border:1px solid var(--edge);border-radius:16px;margin-bottom:12px;background:#f8fbf8;font-size:.9rem}
+.farewell-bill dl>div{display:flex;justify-content:space-between;align-items:baseline;gap:0 8px;flex-wrap:wrap;padding:3px 0}
+.farewell-bill dd{margin-left:auto;font-weight:550;text-align:right}
+.farewell-bill .unsettled{color:var(--gold);font-weight:600}
+.farewell-bill .balance{margin-top:7px;padding:8px 0 0;border-top:1px solid #d9e6db;color:var(--green);font-weight:650}
+.farewell-bill .balance dd{font-size:1.05rem;font-weight:650}
+.farewell-bill .sub{margin-top:5px;font-size:.82rem;color:#785222}
