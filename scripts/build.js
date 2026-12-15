@@ -22,6 +22,11 @@ async function build() {
       if (!fs.existsSync(target)) throw Error('找不到静态资源 '+match[1])
     }
   }
+  const manifest = JSON.parse(fs.readFileSync(path.join(root,'public/manifest.webmanifest'),'utf8'))
+  for (const icon of manifest.icons) {
+    const png = fs.readFileSync(path.join(root,'public',icon.src))
+    if (png.readUInt32BE(16)+'x'+png.readUInt32BE(20)!==icon.sizes) throw Error('图标尺寸不符 '+icon.src)
+  }
   console.log('网页资源及 JavaScript 语法检查通过。')
   if (process.env.VERCEL_ENV==='production') {
     if (!validAdminPath(process.env.ADMIN_PATH)) throw Error('请在 Production 设置 ADMIN_PATH，需为 32 位小写十六进制字符，不含斜杠。')

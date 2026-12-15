@@ -4,18 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f8f9f5">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="带路手帖">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="/icon-180.png">
+<script src="/install.js?v=332"></script>
 <title>带路手帖 · 我的陪同日历</title>
 <link rel="icon" href="leaf.svg" type="image/svg+xml">
 <link rel="preload" href="ginza.webp" as="image">
-<link rel="stylesheet" href="style.css?v=331">
+<link rel="stylesheet" href="style.css?v=332">
 </head>
 <body>
 <header><div class="wrap head"><button class="logo" data-do="home" aria-label="带路手帖首页"><img src="leaf.svg" width="40" height="40" alt="">带路手帖</button><div id="role"></div></div></header>
+<aside class="wrap" id="installBanner" hidden aria-label="快捷打开手帖"></aside>
 <div class="wrap" id="syncStatus" role="status"></div><main class="wrap" id="main"></main>
 <footer class="wrap" id="foot"></footer>
 <nav id="tabs" aria-label="主导航"></nav>
 <dialog id="sheet" aria-labelledby="sheetTitle"></dialog>
 <div id="notice" role="status" aria-live="polite"></div>
-<script src="book.js?v=331"></script><script src="account.js?v=331"></script><script src="feedback.js?v=331"></script><script src="app.js?v=331"></script>
+<script src="book.js?v=332"></script><script src="account.js?v=332"></script><script src="feedback.js?v=331"></script><script src="app.js?v=332"></script>
 </body>
 </html>

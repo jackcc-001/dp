@@ -215,6 +215,7 @@ function accountMenu(){
  ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
  <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">${db.region.zone}</p></div>${btn('region','常用城市','secondary','pin')}</div>
  <div class="row"><div><h3>我的信息</h3><p class="sub">${escapeText(db.profile.name)||'可约卡上的公开介绍'}</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
+ ${HomeScreen.available()?btn('install','添加到手机桌面','secondary','phone'):''}
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
  ${local?btn('move','从本机访客导入','secondary'):'' }
  ${account&&db.trips.some(item=>item.id==='sample')?btn('open:sample','查看旧版示例记录','text','book'):''}

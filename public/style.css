@@ -401,4 +401,44 @@ footer.wrap{column-gap:16px}
  .feedback-topics span{padding-inline:6px}
 }
 @media(max-width:366px){.feedback-topics{grid-template-columns:1fr 1fr}}
+
+/* 预留时间和实际计费分别填写。 */
+fieldset.fields{min-inline-size:0;margin:0;border:0;padding:0}
+.optional fieldset.fields{padding:0}
+.pricing-select{grid-template-columns:minmax(0,.9fr) minmax(0,1.25fr)}
+.pricing-select select{padding-inline:10px 29px}
+.locked-currency{display:flex;align-items:center;min-height:46px;padding-inline:10px;background:#f4f5f2;border-radius:12px}
+.duration-group{padding:14px;background:#f9f6ee;border-radius:16px}
+.duration-group .two{margin:8px 0}
+.duration-group input{background:white}
+.rate-line{font-size:1.38rem;color:var(--green);font-weight:640;margin:0 0 8px}
+#pricingSummary{margin-left:auto;margin-right:10px;color:var(--green)}
+#pricePreview{font-variant-numeric:tabular-nums}
+#pricePreview strong{display:block;margin-top:4px;font-size:1.1rem}
+.fee-heading{flex-wrap:wrap;gap:4px}
+.fee-heading h2,.fee-heading button{white-space:nowrap}
+@media(max-width:370px){.fee-heading h2{font-size:1rem;gap:5px}.fee-heading button svg{display:none}}
+.accounts .ledger>span:last-child{white-space:normal}
+
+/* 桌面入口可以收起，始终可在数据管理中查看。 */
+#installBanner{display:none}
+.install-strip{display:flex;align-items:center;background:var(--sage);border-radius:14px;color:var(--green);margin-top:10px}
+.install-link{padding-left:12px;flex:1;justify-content:flex-start;min-height:44px}
+.install-link span{font-weight:400;font-size:.78rem;color:#4b705f}
+.install-guide img{border-radius:12px}
+.install-guide h3{font-size:1rem}
+.install-guide ol{margin:6px 0 0;padding-left:1.25em;font-size:.91rem;line-height:1.7}
+.install-guide ol svg{color:var(--green);margin-inline:4px}
+.install-guide .row{background:#f6f8f5;padding:8px 12px;border-radius:14px}
+.install-guide .row button{flex-shrink:0;padding-inline:10px}
+#installResult:empty{display:none}
+@media(max-width:760px),(pointer:coarse){
+ #installBanner{display:block}
+ #installBanner:not([hidden])~main.wrap{margin-top:10px}
+}
+@media(max-width:350px){.install-link span{display:none}}
+@media(display-mode:standalone){
+ header{padding-top:env(safe-area-inset-top)}
+ #installBanner{display:none}
+}
 .held-deposit:has(+.archive){max-width:860px;margin:0 auto 14px}

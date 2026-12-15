@@ -93,6 +93,72 @@ test('东京作为新账号默认，旧币种保持不变',()=>{
  assert.deepEqual(Book.read(fresh),fresh)
  assert.equal(Book.read(fixture()).trips[0].region.currency,'CNY')
 })
+test('东京按人民币时薪记录，实际时长与预留时间分离，未确认时不抵定金',()=>{
+ const book=fixture(),t=book.trips[0]
+ t.region={...Book.japan,currency:'CNY'}
+ Object.assign(t,Book.pricing('hourly','CNY',100))
+ assert.equal(Book.read(book).trips[0].region.lang,'ja')
+ assert.equal(Book.read(book).trips[0].hourlyRate,100)
+ assert.deepEqual(Book.totals(t),{pending:100,credit:0,fee:null,advanced:0,due:null})
+ assert.throws(()=>Book.settle(t,'applied',1))
+ Book.settle(t,'returned',30)
+ t.paid=50
+ t.expenses.push({own:false,label:'门票',money:20})
+ t.end=1020
+ assert.equal(Book.totals(t).due,null)
+ Object.assign(t,Book.pricing('hourly','CNY',100,210))
+ assert.equal(t.price,350)
+ assert.equal(t.end,1020)
+ Book.settle(t,'applied',70)
+ assert.equal(Book.totals(t).due,250)
+ assert.deepEqual(Book.read(book),book)
+ Object.assign(t,Book.pricing('hourly','CNY',100,30))
+ assert.throws(()=>Book.read(book))
+})
+test('未报价、只报时薪、已确认零分钟分别处理，过期也不自动计费',()=>{
+ const book=fixture(),t=book.trips[0]
+ t.deposit.amount=0
+ t.done=true
+ Object.assign(t,Book.pricing('hourly','CNY',null))
+ assert.equal(Book.state(t),'price')
+ Object.assign(t,Book.pricing('hourly','CNY',100))
+ assert.equal(Book.state(t),'duration')
+ assert.equal(Book.list([t],{mode:'due'}).length,1)
+ assert.equal(Book.totals(Book.read(book).trips[0]).fee,null)
+ Object.assign(t,Book.pricing('hourly','CNY',100,0))
+ assert.equal(Book.state(t),'paid')
+ assert.equal(Book.totals(t).fee,0)
+})
+test('按分钟算整单金额，保留币种精度，拒绝异常计费数据及重复延长费',()=>{
+ assert.equal(Book.pricing('hourly','CNY',100,20).price,33.33)
+ assert.equal(Book.pricing('hourly','CNY',99.99,30).price,50)
+ assert.equal(Book.pricing('hourly','JPY',1001,30).price,501)
+ assert.equal(Book.pricing('hourly','USD',80,75).price,100)
+ assert.throws(()=>Book.pricing('hourly','JPY',100.25,120))
+ for(const minutes of [-1,61.5,1441,Infinity])assert.throws(()=>Book.pricing('hourly','CNY',100,minutes))
+ assert.throws(()=>Book.pricing('hourly','CNY',null,120))
+ assert.throws(()=>Book.pricing('hourly','CNY',9999999,61))
+ const book=fixture(),t=book.trips[0]
+ Object.assign(t,Book.pricing('hourly','CNY',100,120))
+ for(const wrong of [{price:1},{pricePending:true},{hourlyRate:-1},{billing:'other'},{extras:[{minutes:20,money:0}]}]){
+  assert.throws(()=>Book.read({...book,trips:[{...t,...wrong}]}))
+ }
+})
+test('旧版一口价与延长费用保持原值，已有收支时锁定本单币种',()=>{
+ const book=fixture(),t=book.trips[0]
+ delete t.billing
+ t.extras.push({minutes:30,money:90})
+ const restored=Book.read(book).trips[0]
+ assert.equal(restored.billing,'fixed')
+ assert.equal(Book.totals(restored).fee,590.25)
+ assert.ok(Book.currencyLocked(t))
+ t.extras=[]
+ assert.ok(Book.currencyLocked(t))
+ t.deposit.amount=0
+ assert.equal(Book.currencyLocked(t),false)
+ t.expenses.push({money:45,own:true,label:'咖啡'})
+ assert.ok(Book.currencyLocked(t))
+})
 test('历史按行程时区判断，支持名称、城市、地点、月份检索，不改变结束或账单状态',()=>{
  const base=fixture().trips[0]
  const now=Date.parse('2026-12-14T15:30:00Z')

@@ -40,6 +40,25 @@ test('手机手帖与运营后台联调',async t=>{
     await request('register',alice,'',403,'https://other.invalid')
     await request('register',{...alice,password:'short'},'',400)
   })
+  await t.test('桌面应用从公开首页打开，安装清单、脚本和 PNG 图标正确提供',async()=>{
+    const home=await (await fetch(origin)).text()
+    assert.match(home,/rel="manifest" href="\/manifest.webmanifest"/)
+    assert.match(home,/rel="apple-touch-icon".*href="\/icon-180.png"/)
+    assert.equal((await fetch(origin+'/install.js')).status,200)
+    const response=await fetch(origin+'/manifest.webmanifest')
+    assert.match(response.headers.get('content-type'),/^application\/manifest\+json/)
+    const manifest=await response.json()
+    assert.equal(manifest.start_url,'/')
+    assert.equal(manifest.display,'standalone')
+    assert.deepEqual([...new Set(manifest.icons.map(icon=>icon.sizes))],['192x192','512x512'])
+    for(const size of [180,192,512]){
+      const icon=await fetch(origin+'/icon-'+size+'.png')
+      assert.equal(icon.headers.get('content-type'),'image/png')
+      const png=Buffer.from(await icon.arrayBuffer())
+      assert.equal(png.readUInt32BE(16),size)
+      assert.equal(png.readUInt32BE(20),size)
+    }
+  })
   await t.test('旧入口和旧接口失效，随机入口与两项资源均可打开',async()=>{
     assert.match(adminPath,/^[a-f0-9]{32}$/)
     for(const path of ['/admin','/admin/','/admin/index.html','/admin/admin.css','/admin/admin.js',
@@ -96,6 +115,28 @@ test('手机手帖与运营后台联调',async t=>{
     await init(db)
     assert.equal((await request('session',null,other)).book.profile.name,'')
     assert.equal((await request('session',null,member)).book.profile.name,book.profile.name)
+  })
+  await t.test('账号同步保留日本当地时间、人民币时薪和实际时长，拒绝不一致的总价',async()=>{
+    const {book}=await request('session',null,other)
+    const trip={id:'hours',region:{...book.region,currency:'CNY'},date:'2026-12-16',title:'测试',kind:'陪同',
+      start:780,end:1020,people:1,paid:0,expenses:[],extras:[],stops:[{title:'站前'}],
+      billing:'hourly',hourlyRate:100,billedMinutes:null,price:0,pricePending:true}
+    book.trips.push(trip)
+    const change={account:bob.username,revision:0,book}
+    await request('book',change,other)
+    const initial=(await request('session',null,other)).book.trips[0]
+    assert.equal(initial.hourlyRate,100)
+    assert.equal(initial.billedMinutes,null)
+    assert.equal(initial.region.zone,'Asia/Tokyo')
+    assert.equal(initial.region.currency,'CNY')
+    change.revision=1
+    Object.assign(trip,{billedMinutes:210,pricePending:false,price:400})
+    await request('book',change,other,400)
+    trip.price=350
+    await request('book',change,other)
+    const final=(await request('session',null,other)).book.trips[0]
+    assert.equal(final.billedMinutes,210)
+    assert.equal(final.price,350)
   })
   await t.test('运营端只提供汇总，不返回账号与行程，按天按功能去重',async()=>{
     admin=(await requestAdmin('login',{password:adminPassword})).cookie

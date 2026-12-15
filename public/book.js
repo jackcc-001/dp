@@ -29,6 +29,24 @@ function instant(date,minutes,region){
  return wall(region,stamp).getTime()===local?stamp:NaN
 }
  const digits=currency=>new Intl.NumberFormat('zh-CN',{style:'currency',currency}).resolvedOptions().maximumFractionDigits
+ // 档期只负责预留时间。计费只看明确填写的时薪和实际分钟数。
+ function pricing(billing,currency,value,minutes=null){
+  const scale=10**digits(currency)
+  if(value!==null&&(!Number.isFinite(value)||value<0||value>9999999||Math.round(value*scale)/scale!==value)){
+   throw Error('请核对金额和币种允许的小数位数。')
+  }
+  if(billing==='fixed')return {billing,hourlyRate:null,billedMinutes:null,price:value??0,pricePending:value===null}
+  if(billing!=='hourly')throw Error('请核对计费方式。')
+  if(minutes!==null&&(!Number.isInteger(minutes)||minutes<0||minutes>1440))throw Error('单次计费时长应在 0 到 24 小时之间。')
+  if(minutes!==null&&value===null)throw Error('请先填写每小时收费。')
+  // 先转成分或日元，乘以分钟数后只在最终金额处四舍五入。
+  const price=minutes===null?0:Math.round(Math.round(value*scale)*minutes/60)/scale
+  if(price>9999999)throw Error('服务费超过可记录的金额，请核对时薪和时长。')
+  return {billing,hourlyRate:value,billedMinutes:minutes,price,pricePending:minutes===null}
+ }
+ function currencyLocked(t){
+  return !!(t&&(t.paid||t.deposit.amount||t.expenses.length||t.extras.length))
+ }
  function totals(t){
   const scale=10**digits(t.region.currency)
   const minor=n=>Math.round(n*scale)
@@ -38,6 +56,7 @@ function instant(date,minutes,region){
   const deposit=t.deposit||{}
   const received=minor(deposit.amount||0),applied=minor(deposit.applied||0),returned=minor(deposit.returned||0)
   const pending=received-applied-returned
+  if(t.pricePending)return {pending:pending/scale,credit:0,fee:null,advanced:advanced/scale,due:null}
   const remaining=fee-minor(t.paid)-applied
   return {pending:pending/scale,credit:Math.max(0,Math.min(pending,remaining))/scale,fee:fee/scale,advanced:advanced/scale,due:(remaining+advanced)/scale}
  }
@@ -98,8 +117,21 @@ function instant(date,minutes,region){
     stops:list(t.stops).map(row=>({title:string(row.title),text:string(row.text||''),skip:!!row.skip,rest:!!row.rest,done:!!row.done})),
     expenses:list(t.expenses).map(row=>({label:string(row.label),money:amount(row.money),own:!!row.own})),
     extras:list(t.extras).map(row=>({minutes:integer(row.minutes),money:amount(row.money)}))})
+   // 旧记录未保存计费方式，原金额一律按一口价读取。
+   const billing=t.billing===undefined?'fixed':t.billing
+   if(billing==='hourly'){
+    check(!trip.extras.length)
+    const rate=t.hourlyRate===null?null:amount(t.hourlyRate)
+    const minutes=t.billedMinutes===null?null:integer(t.billedMinutes,1440)
+    const calculated=pricing(billing,trip.region.currency,rate,minutes)
+    check(t.price===calculated.price&&t.pricePending===calculated.pricePending)
+    Object.assign(trip,calculated)
+   }else{
+    check(billing==='fixed'&&t.hourlyRate==null&&t.billedMinutes==null)
+    Object.assign(trip,pricing(billing,trip.region.currency,trip.pricePending?null:trip.price))
+   }
    const ledger=totals(trip)
-   check(trip.stops.length&&trip.people&&ledger.pending>=0&&ledger.fee>=deposit.applied&&trip.end+trip.extras.reduce((sum,r)=>sum+r.minutes,0)<1440)
+   check(trip.stops.length&&trip.people&&ledger.pending>=0&&(ledger.fee??0)>=deposit.applied&&trip.end+trip.extras.reduce((sum,r)=>sum+r.minutes,0)<1440)
    return trip
   })
   book.id=book.trips.find(t=>t.id===raw.id)?.id||book.trips[0]?.id||''
@@ -114,6 +146,7 @@ function instant(date,minutes,region){
  function state(t){
   const {pending,due}=totals(t)
   if(pending>0)return 'deposit'
+  if(t.pricePending&&t.billing==='hourly'&&t.hourlyRate!==null)return 'duration'
   if(t.pricePending)return 'price'
   return due>0?'collect':due<0?'refund':'paid'
  }
@@ -176,7 +209,7 @@ function instant(date,minutes,region){
    moments:[`${shortDate} 我在${city}有空，${slot}。`,`可以约${kind}。你或朋友那天也在的话，微信找我就好～`].join('\n')
   }
  }
- return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,totals,settle,undo}
+ return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo}
 })()
 if(typeof module!=='undefined')module.exports=Book
 

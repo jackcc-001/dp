@@ -10,7 +10,7 @@ const {adminReady} = require('../lib/auth')
 const {validAdminPath} = require('../lib/dashboard')
 const {localDB} = require('./local-db')
 const config = require('../vercel.json')
-const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml'}
+const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'}
 const root=path.join(__dirname,'../public')
 function staticFiles(req,res) {
   const url = new URL(req.url,'http://localhost')
