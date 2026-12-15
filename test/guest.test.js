@@ -75,3 +75,17 @@ test('访客断网时保留同日重试标记，关闭后停止上报，跨日�
  assert.equal(b.requests.length,3)
  assert.notEqual(b.requests[2].body.token,b.requests[0].body.token)
 })
+
+test('仅查档期、打开编辑或回复不算访客使用，收藏和成功复制只发当日随机标记',async()=>{
+ const b=browser(),page=b.page()
+ for(const feature of ['trip_start','schedule_view','poster_start','reply_start'])await page.recordUse(feature)
+ assert.equal(b.requests.length,0)
+ await page.recordUse('favorite')
+ await page.recordUse('reply_copy')
+ assert.equal(b.requests.length,1)
+ b.midnight()
+ await page.recordUse('reply_copy')
+ assert.equal(b.requests.length,2)
+ assert.notEqual(b.requests[0].body.token,b.requests[1].body.token)
+ for(const r of b.requests)assert.deepEqual(Object.keys(r.body).sort(),['day','token'])
+})

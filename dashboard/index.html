@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>带路手帖 · 运营后台</title>
 <link rel="icon" href="/leaf.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./panel.css?v=331">
-<script src="./panel.js?v=331" defer></script>
+<link rel="stylesheet" href="./panel.css?v=340">
+<script src="./panel.js?v=340" defer></script>
 </head>
 <body>
 <header>
@@ -17,6 +17,7 @@
   <span id="area">运营后台</span>
   <nav id="tabs" aria-label="后台导航" hidden>
    <button id="home" aria-current="page"><i data-icon="chart"></i>使用概览</button>
+   <button id="insights"><i data-icon="loop"></i>留存分析</button>
    <button id="inbox"><i data-icon="mail"></i>意见反馈 <span id="pending" hidden></span></button>
   </nav>
   <div id="actions" class="row" hidden>
@@ -65,7 +66,7 @@
     <summary>回访和实际使用怎么算？</summary>
     <p>注册当天是第 1 天，按日本时间的自然日计算。只纳入观察日已完整结束的账号，因此第 2 天和第 3 天的分母可能不同。</p>
     <p>近 7 天的重复使用单独统计，含今天，覆盖所有登录账号。一天内用过多项功能也只算一天。</p>
-    <p>回访指当天打开过手帖。实际使用指当天至少操作过下方六项功能之一。两个比例都以该组可观察的注册人数为分母，每人只算一次。</p>
+    <p>回访指当天打开过手帖。实际使用指当天至少操作过下方一项功能。仅查看档期、打开编辑框不计。两个比例都以该组可观察的注册人数为分母，每人只算一次。</p>
    </details>
   </section>
   <div class="charts">
@@ -76,10 +77,50 @@
    <section class="card">
     <div class="row between"><h2><i data-icon="spark"></i>功能使用人数</h2><span class="sub">近 7 天</span></div>
     <div id="features"></div>
-    <p class="note">同一人多次使用同一个功能，只统计一次。</p>
+    <p class="note">每项按账号去重。新建、复用路线也会计入行程记录，各项人数有重叠。</p>
    </section>
   </div>
   <p class="note foot">除访客栏外均统计登录账号。访客浏览器与账号可能重叠，请勿相加。概览不展示客人资料、路线或账单明细。</p>
+ </section>
+ <section id="analysis" hidden>
+  <div class="heading">
+   <h1>留存分析</h1>
+   <p class="sub" id="analysisDate"></p>
+  </div>
+  <section class="card">
+   <div class="row between"><h2><i data-icon="loop"></i>哪些功能会再用？</h2><span class="tag">近 28 天</span></div>
+   <div id="returnFeatures" class="feature-grid"></div>
+   <p class="weekly-use" id="consistent"></p>
+   <details>
+    <summary>查看全部功能的重复使用情况</summary>
+    <table aria-label="各功能跨日使用人数">
+     <thead><tr><th>功能</th><th>用过</th><th>至少两天</th><th>跨日占比</th></tr></thead>
+     <tbody id="usageRows"></tbody>
+    </table>
+    <p>同一账号在两个或更多不同日期用过同一功能，算一次跨日使用。仅查看档期单独列出，不计入实际操作。连续四周按昨天往前每七天一组。</p>
+   </details>
+  </section>
+  <section class="card">
+   <div class="row between"><h2><i data-icon="people"></i>新账号用过后，还会回来吗？</h2><span class="tag">近 30 天注册</span></div>
+   <div class="periods" id="newcomers"></div>
+   <p class="note">注册当天算第 1 天，只看已过完整观察期的账号。「首周用过后再用」仅以首周用过且已满 14 天的账号为分母。</p>
+  </section>
+  <div class="periods">
+   <section class="card">
+    <div class="row between"><h2><i data-icon="week"></i>制卡后还会新建行程吗？</h2><span class="tag">近 28 天</span></div>
+    <div id="afterPoster"></div>
+    <p class="note">只看新版同一天打开制卡页并生成卡片的账号。比较这段时间内首次符合条件的制卡日与最后新建日。同日无法判断先后，制卡也不代表发布或成交。</p>
+   </section>
+   <section class="card">
+    <div class="row between"><h2><i data-icon="spark"></i>打开后有多少人完成？</h2><span class="tag">近 7 天</span></div>
+    <table aria-label="打开功能和同日完成账号数">
+     <thead><tr><th>操作</th><th>打开</th><th>同日完成</th><th>未见完成</th></tr></thead>
+     <tbody id="stepRows"></tbody>
+    </table>
+    <p class="note">按账号去重。在任意一天同时记录打开和对应的保存、出图或复制，就算同日完成。跨日完成、网络中断也可能显示为未见完成。</p>
+   </section>
+  </div>
+  <p class="note foot">仅统计登录账号，均截至日本时间昨天。新建、复用、主动查看和打开步骤等新增统计从新版开始，不追溯旧记录。</p>
  </section>
  <section id="messages" hidden>
   <div class="heading">

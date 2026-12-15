@@ -10,7 +10,7 @@ if(channel)channel.onmessage=()=>{
 let account='',revision=0,syncError='',dirty=false,saving=false
 let storageOk=true,guestError=false,db
 const storageKey='tokyo-techo-1'
-const statisticsNotice='登录后会统计活跃日期（日本时间）和用过的功能，帮助改进手帖。统计不含行程和账单内容。'
+const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。统计不含行程内容、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
 
@@ -43,7 +43,7 @@ async function countGuest(day){
 async function recordUse(feature){
  if(!hosted||sessionChanged||!feature)return
  if(!account){
-  if(!['trip','schedule','bill','poster','returncard','share'].includes(feature))return
+  if(!['trip','schedule','bill','poster','returncard','share','favorite','reply_copy'].includes(feature))return
   try{
    const day=today(Book.japan)
    if(navigator.locks)await navigator.locks.request(guestDayKey,()=>countGuest(day))
@@ -191,7 +191,7 @@ function loginForm(register=false,destination=''){
 function guestPrivacy(){
  const enabled=guestStatsEnabled()
  modal('访客统计',`<div class="stack">
- <p>只打开手帖不会计数。保存行程、档期、账单或生成卡片、分享文案时，每个浏览器每天计一次。</p>
+ <p>只打开手帖不会计数。保存行程、档期、账单、收藏地点，生成卡片、预览分享文案或复制档期回复时，每个浏览器每天计一次。</p>
  <p class="sub">仅发送日本日期和当天的随机标记，不发送手帖内容、功能名或设备指纹。每天重新计数，不跨天关联。</p>
  <p class="sub">此设置保存在当前浏览器。关闭后停止上报，已汇总的数量会保留。</p>
  ${btn('toggleGuest',enabled?'关闭访客统计':'开启访客统计','primary')}
@@ -213,7 +213,8 @@ function accountMenu(){
  modal(account?'我的账号':'我的手帖',`<div class="stack">
  <div class="tip"><strong>${account?escapeText(account):'访客模式'}</strong><p>${account?(syncError|| (saving?'正在保存':'数据已保存在服务器，其他设备登录后刷新可见。')):'记录只存在当前浏览器，清除网站数据前请先备份。'}</p></div>
  ${!account&&hosted?`<div class="pair">${btn('login','登录','primary')}${btn('register','注册账号','plain')}</div>`:''}
- <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">${db.region.zone}</p></div>${btn('region','常用城市','secondary','pin')}</div>
+ <div class="row"><div><h3>${escapeText(db.region.city)} · ${db.region.currency}</h3><p class="sub">城市、收费和接单时间</p></div>${btn('defaults','常用设置','secondary','tune')}</div>
+ <div class="row"><div><h3>收藏地点</h3><p class="sub">${db.favorites.length?'已收藏 '+db.favorites.length+' 个地点':'常去的店和休息点'}</p></div>${btn('favorites','我的收藏','secondary','heart')}</div>
  <div class="row"><div><h3>我的信息</h3><p class="sub">${escapeText(db.profile.name)||'可约卡上的公开介绍'}</p></div>${btn('profile','编辑介绍','secondary','edit')}</div>
  ${HomeScreen.available()?btn('install','添加到手机桌面','secondary','phone'):''}
  <div class="pair">${btn('backup','导出备份','plain')}${btn('import','导入备份','plain')}</div>
@@ -255,20 +256,27 @@ function importBook(raw,includeDemo){
    incoming.blocks=incoming.blocks.filter(b=>!demoId(b.id))
    if(!incoming.trips.some(t=>t.id===incoming.id))incoming.id=incoming.trips[0]?.id||''
    if(incoming.profile.name==='小葵'&&['喜欢散步和拍照，愿意陪你慢慢逛，找些有意思的小店。','在东京读书，喜欢逛文具店、散步和拍照。可以陪你逛街，帮忙用日语沟通。'].includes(incoming.profile.about))incoming.profile={name:'',about:''}
-   if(!incoming.trips.length&&!incoming.blocks.length&&!incoming.profile.name){sheet.querySelector('.err').textContent='排除示例后没有其余记录。';return}
+   if(!incoming.trips.length&&!incoming.blocks.length&&!incoming.profile.name&&!incoming.favorites.length&&!incoming.profile.about&&untouchedSettings(incoming)){dataError('排除示例后没有其余记录。');return}
   }
-  const pristine=!db.trips.length&&!db.blocks.length&&!db.profile.name&&!db.profile.about
-  const used=new Set([...db.trips,...db.blocks].map(entry=>entry.id))
+  const pristine=!db.trips.length&&!db.blocks.length&&!db.favorites.length&&!db.profile.name&&!db.profile.about&&untouchedSettings(db)
+  const used=new Set([...db.trips,...db.blocks,...db.favorites].map(entry=>entry.id))
+  const existing=new Set(db.favorites.map(Book.favoriteKey))
+  const favorites=incoming.favorites.filter(item=>!used.has(item.id)&&!existing.has(Book.favoriteKey(item)))
   const trips=incoming.trips.filter(t=>!used.has(t.id)),blocks=incoming.blocks.filter(b=>!used.has(b.id))
-  const skipped=incoming.trips.length+incoming.blocks.length-trips.length-blocks.length
-  if(!pristine&&!trips.length&&!blocks.length)throw Error('没有新的行程或私人安排可导入，已有记录会保留。')
+  const skipped=incoming.trips.length+incoming.blocks.length+incoming.favorites.length-trips.length-blocks.length-favorites.length
+  if(!pristine&&!trips.length&&!blocks.length&&!favorites.length)throw Error('没有新的行程、私人安排或收藏可导入，已有资料和设置会保留。')
+  if([db.trips.length+trips.length,db.blocks.length+blocks.length,db.favorites.length+favorites.length].some(n=>n>10000))throw Error('导入后记录超过上限，请先整理备份。')
   const destination=page==='trips'||page==='bills'?page:''
-  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排。${pristine?'常用城市和个人介绍会一并导入。':'保留原有资料，跳过 '+skipped+' 条相同编号的记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
+  confirmAction('核对导入内容',`将向${account?'账号「'+account+'」':'本机访客手帖'}添加 ${trips.length} 条行程、${blocks.length} 条私人安排、${favorites.length} 个收藏。${pristine?'常用设置和个人介绍会一并导入。':'保留原有资料和常用设置，跳过 '+skipped+' 条重复记录。'}请核对重复档期。旧版已收款保持原值，请勿再次记成定金。`,'确认导入',()=>{
    if(pristine)db=incoming
-   else{db.trips.push(...trips);db.blocks.push(...blocks);if(trips.length)db.id=trips[0].id}
+   else{db.trips.push(...trips);db.blocks.push(...blocks);db.favorites.push(...favorites);if(trips.length)db.id=trips[0].id}
    page=destination||startPage();day=trip()?.date||today();changed('已导入，请核对档期与费用',true)
   })
- }catch(err){dataError(err.message.startsWith('没有新的')?err.message:'无法读取文件，请选择有效的手帖 JSON 备份。')}
+ }catch(err){dataError(/^(没有新的|导入后记录)/.test(err.message)?err.message:'无法读取文件，请选择有效的手帖 JSON 备份。')}
+}
+function untouchedSettings(book){
+ const fresh=Book.blank()
+ return [book.region,book.defaults].every((values,i)=>Object.entries(i?fresh.defaults:fresh.region).every(([key,value])=>values[key]===value))
 }
 function importPrompt(){
  modal('导入备份',`<div class="stack"><p>选择手帖导出的 JSON 文件，或粘贴旧版浏览器里的手帖数据。确认后才会保存。</p><input type="file" id="file" accept=".json,application/json">${box('或粘贴手帖数据','legacy','',4194304)}${btn('readImport','检查内容','primary')}<p class="err" role="alert"></p></div>`)
@@ -290,7 +298,7 @@ async function accountAction(key){
   const raw=file?await file.text():get('[name="legacy"]').value
   importBook(raw);return
  }
- if(key==='region'){regionEditor();return}
+ if(key==='region'){defaultsEditor(null,true);return}
  if(!hosted)return
  if(key==='feedback'||key==='myFeedback'){
   if(sessionChanged){tell('账号已切换，请先导出手帖备份再刷新。');return}

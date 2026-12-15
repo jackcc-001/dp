@@ -18,7 +18,12 @@ const symbols={
 }
 const categories={idea:'功能建议',bug:'遇到问题',praise:'喜欢的功能',other:'其他'}
 const statuses={new:'待处理',doing:'处理中',done:'已处理'}
-const names={trip:'行程记录',schedule:'档期管理',bill:'记账结算',poster:'生成可约卡',returncard:'生成回程卡',share:'分享预览'}
+const names={
+ trip:'行程记录',schedule:'私人档期',bill:'记账结算',poster:'生成可约卡',returncard:'生成回程卡',share:'分享预览',
+ trip_create:'新建行程',schedule_view:'主动查档期',reply_copy:'复制档期回复',reuse:'复用路线建单',month_report:'查看月报',favorite:'收藏地点'
+}
+const stepNames={trip_start:'新建行程',poster_start:'制作可约卡',reply_start:'复制档期回复'}
+const sections={home:'overview',insights:'analysis',inbox:'messages'}
 const escapeText=text=>String(text??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))
 const count=value=>Number(value).toLocaleString('zh-CN')
 const shortDate=day=>Number(day.slice(5,7))+'/'+Number(day.slice(8,10))
@@ -54,7 +59,7 @@ async function api(route,data){
 function showLogin(message=''){
  get('editor').close()
  get('signIn').hidden=false
- for(const id of ['overview','messages','actions','tabs'])get(id).hidden=true
+ for(const id of [...Object.values(sections),'actions','tabs'])get(id).hidden=true
  get('area').hidden=false
  get('password').value=''
  get('loginError').textContent=message
@@ -66,13 +71,14 @@ function showLogin(message=''){
  page=1
 }
 
-function showPage(inbox){
+function showPage(current){
  get('signIn').hidden=get('area').hidden=true
  get('actions').hidden=get('tabs').hidden=false
- get('overview').hidden=inbox
- get('messages').hidden=!inbox
- get(inbox?'home':'inbox').removeAttribute('aria-current')
- get(inbox?'inbox':'home').setAttribute('aria-current','page')
+ for(const [tab,section] of Object.entries(sections)){
+  get(section).hidden=tab!==current
+  if(tab===current)get(tab).setAttribute('aria-current','page')
+  else get(tab).removeAttribute('aria-current')
+ }
 }
 
 // 同一时刻只发送一个操作，避免延迟的旧结果覆盖新筛选或退出状态。
@@ -105,8 +111,9 @@ async function run(task,initial=false){
  }
 }
 
+const percentage=(value,total)=>total?Math.round(value/total*1000)/10+'%':'待观察'
 function measure(title,total,value,key){
- const ratio=total?Math.round(value/total*1000)/10+'%':'待观察'
+ const ratio=percentage(value,total)
  return `<div class="measure ${key}">
   <span>${title}</span><span class="note">${total?count(value)+' / '+count(total)+' 人':''}</span><b>${ratio}</b>
   <progress aria-label="${title}" value="${Number(value)}" max="${Number(total)||1}"></progress></div>`
@@ -132,11 +139,57 @@ function renderOverview(data){
   : '近 7 天还没有使用功能的记录。'
  const features=data.features.slice().sort((a,b)=>b.users-a.users)
  const max=Math.max(1,...features.map(row=>row.users))
- get('features').innerHTML=features.map(row=>`
+ const bars=rows=>rows.map(row=>`
   <div class="feature"><span>${escapeText(names[row.key])}</span>
    <progress max="${max}" value="${Number(row.users)}" aria-label="${escapeText(names[row.key])}"></progress>
    <b>${count(row.users)}</b></div>`).join('')
+ get('features').innerHTML=bars(features.slice(0,6))+(features.length>6?
+  `<details><summary>其余 ${features.length-6} 项功能</summary>${bars(features.slice(6))}</details>`:'')
  renderTrend(data.trend)
+}
+
+function renderAnalysis(data){
+ const yesterday=new Date(Date.parse(data.today+'T00:00:00Z')-86400000).toISOString().slice(0,10)
+ get('analysisDate').textContent='截至 '+yesterday.replaceAll('-','.')+' · 日本时间'
+ const perFeature=new Map(data.features.map(row=>[row.key,row]))
+ get('returnFeatures').innerHTML=['trip_create','poster','schedule_view'].map(key=>{
+  const {users,repeated}=perFeature.get(key)
+  return `<div class="period">
+   <h3>${names[key]}</h3>
+   <strong>${percentage(repeated,users)}</strong>
+   <span class="note">${users?count(repeated)+' / '+count(users)+' 人在至少两天用过':'暂无使用记录'}</span>
+   <progress aria-label="${names[key]}跨日占比" value="${Number(repeated)}" max="${Number(users)||1}"></progress>
+  </div>`
+ }).join('')
+ get('consistent').textContent=data.used?
+  '近 28 天，'+count(data.used)+' 人实际使用过手帖，其中 '+count(data.consistent)+' 人连续 4 周都用过。':'近 28 天还没有实际使用记录。'
+ get('usageRows').innerHTML=data.features.slice().sort((a,b)=>b.users-a.users).map(row=>`
+  <tr><th scope="row">${escapeText(names[row.key])}</th><td>${count(row.users)}</td>
+  <td>${count(row.repeated)}</td><td>${percentage(row.repeated,row.users)}</td></tr>`).join('')
+
+ const first=data.firstWeek,second=data.secondWeek
+ get('newcomers').innerHTML=`
+  <div class="period">
+   <div class="row between"><h3>首周 · 第 1–7 天</h3><span class="note">${count(first.eligible)} 人可观察</span></div>
+   ${measure('实际使用',first.eligible,first.used,'returned')}
+   ${measure('至少两天使用',first.eligible,first.repeated,'used')}
+  </div>
+  <div class="period">
+   <div class="row between"><h3>次周 · 第 8–14 天</h3><span class="note">${count(second.eligible)} 人可观察</span></div>
+   ${measure('实际使用',second.eligible,second.used,'returned')}
+   ${measure('首周用过后再用',second.activated,second.continued,'used')}
+  </div>`
+ const cards=data.cards
+ get('afterPoster').innerHTML=cards.users?`
+  ${measure('制卡后另日新建',cards.users,cards.later,'returned')}
+  <dl class="cardPaths">
+   <div><dt>最后一次新建在制卡当天</dt><dd>${count(cards.same)} 人</dd></div>
+   <div><dt>仅在制卡前有新建</dt><dd>${count(cards.earlier)} 人</dd></div>
+   <div><dt>期间未见新建</dt><dd>${count(cards.missing)} 人</dd></div>
+  </dl>`:'<p class="weekly-use">暂无符合条件的制卡记录。</p>'
+ get('stepRows').innerHTML=data.steps.map(row=>`
+  <tr><th scope="row">${escapeText(stepNames[row.key])}</th><td>${count(row.started)}</td>
+   <td>${count(row.completed)}</td><td>${count(row.started-row.completed)}</td></tr>`).join('')
 }
 
 function renderTrend(rows){
@@ -168,7 +221,12 @@ function renderTrend(rows){
 
 async function overview(){
  renderOverview(await api('overview'))
- showPage(false)
+ showPage('home')
+}
+
+async function analysis(){
+ renderAnalysis(await api('analysis'))
+ showPage('insights')
 }
 
 async function inbox(status=filter,number=page){
@@ -192,7 +250,7 @@ async function inbox(status=filter,number=page){
  get('next').disabled=!result.hasMore
  get('page').textContent='第 '+page+' 页'
  get('paging').hidden=page===1&&!result.hasMore
- showPage(true)
+ showPage('inbox')
 }
 
 function openEditor(item){
@@ -217,11 +275,13 @@ get('login').onsubmit=event=>{
 }
 get('logout').onclick=()=>run(async()=>{await api('logout',{});showLogin();tell('已退出后台')})
 get('home').onclick=()=>run(overview)
+get('insights').onclick=()=>run(analysis)
 get('inbox').onclick=()=>run(()=>inbox())
 get('refresh').onclick=()=>run(async()=>{
  const inMessages=!get('messages').hidden
  renderOverview(await api('overview'))
  if(inMessages)await inbox()
+ else if(!get('analysis').hidden)await analysis()
  tell('已刷新')
 })
 for(const button of document.querySelectorAll('[data-filter]'))button.onclick=()=>run(()=>inbox(button.dataset.filter,1))

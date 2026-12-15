@@ -23,9 +23,16 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 CREATE TABLE IF NOT EXISTS activity (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   day date NOT NULL,
-  feature text NOT NULL CHECK (feature IN ('open','trip','schedule','bill','poster','returncard','share')),
+  feature text NOT NULL,
   PRIMARY KEY (user_id, day, feature)
 );
+-- CREATE TABLE IF NOT EXISTS 不更新旧库的检查约束。保留全部旧功能名，原子替换约束。
+ALTER TABLE activity DROP CONSTRAINT IF EXISTS activity_feature_check,
+  ADD CONSTRAINT activity_feature_check CHECK (feature IN (
+    'open','trip','schedule','bill','poster','returncard','share',
+    'trip_start','trip_create','poster_start','schedule_view','reply_start',
+    'reply_copy','reuse','month_report','favorite'
+  ));
 CREATE INDEX IF NOT EXISTS walkbook_activity_day ON activity(day, user_id);
 -- 访客仅做当天去重，次日有新上报时清除旧摘要，日汇总单独保存。
 CREATE TABLE IF NOT EXISTS guest_seen (

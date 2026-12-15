@@ -12,8 +12,35 @@ const Book = (() => {
  ]
  const currencies=[...new Set([...places.map(r=>r.currency),...Intl.supportedValuesOf('currency')])]
  const zones=[...new Set([...places.map(r=>r.zone),'UTC',...Intl.supportedValuesOf('timeZone')])]
+ function workDefaults(currency){
+  return {billing:'hourly',currency,hourlyRate:null,price:null,deposit:null,plan:'returned',start:600,end:1080,minMinutes:120,buffer:0}
+ }
  function blank(region=japan){
-  return {version:3,region:{...region},profile:{name:'',about:''},id:'',trips:[],blocks:[]}
+  return {version:3,region:{...region},profile:{name:'',about:''},defaults:workDefaults(region.currency),favorites:[],id:'',trips:[],blocks:[]}
+ }
+ function checkDefaults(value,currency){
+  const {billing,hourlyRate,price,deposit,plan,start,end,minMinutes,buffer}=value
+  if(value.currency!==currency||!currencies.includes(currency)||!['hourly','fixed'].includes(billing)||
+     !['returned','applied'].includes(plan)||(billing==='hourly'?price:hourlyRate)!==null)throw Error('请检查计费方式、币种和定金约定。')
+  pricing(billing,currency,billing==='hourly'?hourlyRate:price)
+  pricing('fixed',currency,deposit)
+  if(![start,end,minMinutes,buffer].every(Number.isInteger)||start<0||end>=1440||start>=end)throw Error('接单时段的结束时间要晚于开始时间。')
+  if(minMinutes<1||minMinutes>end-start)throw Error('最短接单时长不能超过每天的接单时段。')
+  if(buffer<0||buffer>360)throw Error('请预留 0 到 360 分钟的通勤时间。')
+  return {billing,currency,hourlyRate,price,deposit,plan,start,end,minMinutes,buffer}
+ }
+ // 以白名单生成新单草稿。上一单的集合点、备注、金额明细和进度都不复用。
+ function tripDraft(book,source){
+  const {defaults}=book
+  if(!source)return {region:{...book.region},billing:defaults.billing,hourlyRate:defaults.hourlyRate,price:defaults.price,kind:'陪同',route:[]}
+  return {
+   region:{...source.region},kind:source.kind,billing:source.billing,
+   hourlyRate:source.billing==='hourly'?source.hourlyRate:null,price:null,
+   route:source.stops.slice(1).filter(stop=>!stop.skip).map(stop=>stop.title.replace(/[\r\n]+/g,' ').trim()).filter(Boolean)
+  }
+ }
+ function favoriteKey({city,title}){
+  return JSON.stringify([city.trim(),title.trim()].map(s=>s.normalize('NFKC').toLowerCase()))
  }
 const clocks=new Map()
 function wall(region,stamp=Date.now()){
@@ -86,7 +113,18 @@ function instant(date,minutes,region){
   }
   check(raw&&(!raw.version||raw.version===3))
   const book=blank(region(raw.region||japan))
+  if(raw.defaults!==undefined)book.defaults=checkDefaults(raw.defaults,book.region.currency)
   const ids=new Set()
+  const favoriteNames=new Set()
+  book.favorites=list(raw.favorites===undefined?[]:raw.favorites).map(item=>{
+   const {id}=item
+   check(typeof id==='string'&&/^[a-zA-Z0-9_-]+$/.test(id)&&id.length<=80&&!ids.has(id))
+   const city=string(item.city,32).trim(),title=string(item.title,60).trim(),note=string(item.note,200).trim()
+   const name=favoriteKey({city,title})
+   check(city&&title&&!/[\r\n]/.test(city+title)&&!favoriteNames.has(name))
+   ids.add(id);favoriteNames.add(name)
+   return {id,city,title,note}
+  })
   function base(entry){
    check(/^[a-zA-Z0-9_-]+$/.test(string(entry.id,80))&&!ids.has(entry.id))
    ids.add(entry.id)
@@ -185,7 +223,8 @@ function instant(date,minutes,region){
   if(now<instant(t.date,t.start,t.region))return '今天碰面'
   return now<instant(t.date,finish,t.region)?'约定时段内':'今天的行程'
  }
- function captions({city,zone,kind,date,start,end,name,about}){
+ function captions({city,zone,kind,date,start,end,name,about,windows}){
+  if(windows?.length)({date,start,end}=windows[0])
   const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
   const slot=`${start} – ${end}（${local}）`
   const intro=[name?'嗨，我是'+name+' 👋':'',about].filter(Boolean).join('\n')
@@ -201,6 +240,17 @@ function instant(date,minutes,region){
   ]
   const [,hook,detail,topic]=ideas.find(([pattern])=>pattern.test(kind))||
    [null,'有想去的地方，想找人同行？','告诉我你最想做的一件事，还有大概几个人，我们一起商量怎么安排。','自由行']
+  if(windows?.length>1){
+   const spansYears=windows.some(s=>s.date.slice(0,4)!==date.slice(0,4))
+   const lines=windows.map(s=>(spansYears?s.date:s.date.replace(/^\d{4}年/,'')).replace(/\s+/g,' ')+'  '+s.start+' – '+s.end).join('\n')
+   return {
+    red:[city+'地陪｜最近这些时段可约 ✨',hook+'\n'+detail,
+     '📍 '+city+' · '+kind+'\n🗓️ 可约时间（'+local+'）\n'+lines,intro,
+     '哪天刚好在'+city+'？来聊聊你的计划吧～',
+     '#'+tag+'旅行 #'+tag+'地陪 #'+tag+topic].filter(Boolean).join('\n\n'),
+    moments:[city+' · '+kind+'，这些时段有空（'+local+'）',lines,'你或朋友想约的话，微信找我就好～'].join('\n')
+   }
+  }
   return {
    red:[`${city}地陪｜${shortDate.split(' ')[0]}可约 ✨`,hook+'\n'+detail,
     `📍 ${city} · ${kind}\n🗓️ ${date}\n🕰️ ${slot}`,intro,
@@ -209,7 +259,7 @@ function instant(date,minutes,region){
    moments:[`${shortDate} 我在${city}有空，${slot}。`,`可以约${kind}。你或朋友那天也在的话，微信找我就好～`].join('\n')
   }
  }
- return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo}
+ return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,workDefaults,checkDefaults,tripDraft,favoriteKey}
 })()
 if(typeof module!=='undefined')module.exports=Book
 

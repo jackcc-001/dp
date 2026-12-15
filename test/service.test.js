@@ -106,15 +106,36 @@ test('手机手帖与运营后台联调',async t=>{
     await requestAdmin('update',{},member,401)
     await requestAdmin('login',{password:alice.password},member,401)
     book.profile.name='绝不进入运营统计的私人手帖'
+    book.favorites=[{id:'savedPlace',title:'测试收藏',city:'东京',note:'绝不进入运营统计的收藏备注'}]
+    book.defaults.hourlyRate=3000
+    book.defaults.deposit=1000
     const change={account:alice.username,revision:0,book}
     await request('book',change,'',401)
     await request('book',change,other,409)
     await request('book',{...change,book:{invalid:true}},member,400)
+    await request('book',{...change,book:{...book,defaults:{...book.defaults,currency:'CNY'}}},member,400)
     assert.equal((await request('book',change,member)).revision,1)
     await request('book',change,member,409)
     await init(db)
-    assert.equal((await request('session',null,other)).book.profile.name,'')
-    assert.equal((await request('session',null,member)).book.profile.name,book.profile.name)
+    const separate=(await request('session',null,other)).book
+    assert.equal(separate.profile.name,'')
+    assert.deepEqual(separate.favorites,[])
+    assert.equal(separate.defaults.hourlyRate,null)
+    const restored=(await request('session',null,member)).book
+    assert.equal(restored.profile.name,book.profile.name)
+    assert.deepEqual(restored.favorites,book.favorites)
+    assert.deepEqual(restored.defaults,book.defaults)
+  })
+  await t.test('旧页面不能清空新版收藏和收费设置，即使版本号一致',async()=>{
+    for (const missing of ['favorites','defaults']) {
+      const legacy={...book}
+      delete legacy[missing]
+      const result=await request('book',{account:alice.username,revision:1,book:legacy},member,409)
+      assert.match(result.error,/先导出本页备份再刷新/)
+    }
+    const saved=await request('session',null,member)
+    assert.equal(saved.revision,1)
+    assert.deepEqual(saved.book,book)
   })
   await t.test('账号同步保留日本当地时间、人民币时薪和实际时长，拒绝不一致的总价',async()=>{
     const {book}=await request('session',null,other)
@@ -123,7 +144,11 @@ test('手机手帖与运营后台联调',async t=>{
       billing:'hourly',hourlyRate:100,billedMinutes:null,price:0,pricePending:true}
     book.trips.push(trip)
     const change={account:bob.username,revision:0,book}
-    await request('book',change,other)
+    // 尚未使用收藏和常用设置的旧版手帖可以正常保存。
+    const legacy={...book}
+    delete legacy.favorites
+    delete legacy.defaults
+    await request('book',{...change,book:legacy},other)
     const initial=(await request('session',null,other)).book.trips[0]
     assert.equal(initial.hourlyRate,100)
     assert.equal(initial.billedMinutes,null)

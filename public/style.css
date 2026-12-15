@@ -420,6 +420,47 @@ fieldset.fields{min-inline-size:0;margin:0;border:0;padding:0}
 @media(max-width:370px){.fee-heading h2{font-size:1rem;gap:5px}.fee-heading button svg{display:none}}
 .accounts .ledger>span:last-child{white-space:normal}
 
+/* 初次使用只展示三个常见动作。 */
+.arrival .welcome-body{max-width:590px;padding:18px 26px 6px}
+.welcome-action{width:100%;display:grid;grid-template-columns:42px minmax(0,1fr) 14px;gap:14px;align-items:center;min-height:82px;border-radius:16px;padding:13px 18px;text-align:left}
+.welcome-action strong,.welcome-action small,.favorite-item small{display:block}
+.welcome-action strong{font-size:1.06rem;line-height:1.5}
+.welcome-action small{margin-top:3px;font-weight:400;color:#5c736a;line-height:1.45}
+.welcome-symbol{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--soft);color:var(--gold)}
+.welcome-action .arrow{font-size:1.55rem;font-weight:400;opacity:.75}
+.welcome-action:first-child{background:var(--green);color:white}
+.welcome-action:first-child small{color:#d3f2e4}
+.welcome-action:first-child .welcome-symbol{background:#ffffff1f;color:#fff5d1}
+.welcome-action:nth-child(3) .welcome-symbol{background:var(--sage);color:var(--green)}
+.welcome-action:nth-child(2){margin-top:5px}
+.welcome-action:not(:first-child):hover,.favorite-item:hover{background:#f6faf6}
+.arrival .home-links{border-top:1px solid var(--edge);margin:2px 12px 0}
+.reuse-trip,.plan-share{margin-top:12px}
+.greet .citybtn{margin-right:7px}
+.plan-share button{padding-inline:8px}
+.working-hours{border-top:1px solid var(--edge);padding-top:16px}
+.suggest{justify-self:start;margin-top:-10px}
+.favorite-search{margin:4px 0 12px}
+.favorite-search button{flex-shrink:0}
+#favoriteRows{margin-top:14px}
+.favorite-item{width:100%;justify-content:space-between;text-align:left;line-height:1.55;padding:13px 3px;border-top:1px solid var(--edge)}
+.favorite-item small{font-weight:400;white-space:pre-wrap;overflow-wrap:anywhere;margin-top:3px}
+.favorite-item svg{color:var(--green)}
+.favorite-picker{color:var(--green)}
+@media(max-width:550px){
+ .arrival .welcome-body{padding:14px 12px 4px}
+ .welcome-action{padding:12px;gap:10px;grid-template-columns:38px minmax(0,1fr) 10px;min-height:74px}
+ .welcome-symbol{width:38px;height:38px;border-radius:12px}
+ .welcome-action strong{font-size:1rem}
+ .welcome-action small{font-size:.79rem}
+ #pricingSummary{font-size:.76rem;max-width:48%;text-align:right}
+}
+@media(max-width:360px){
+ .welcome-action{padding-inline:9px;gap:8px}
+ .welcome-action small{font-size:.76rem}
+ .plan-share svg{display:none}
+}
+
 /* 桌面入口可以收起，始终可在数据管理中查看。 */
 #installBanner{display:none}
 .install-strip{display:flex;align-items:center;background:var(--sage);border-radius:14px;color:var(--green);margin-top:10px}

@@ -99,15 +99,6 @@ function wireRegion(){
  fields.zone.onchange=refresh
  refresh()
 }
-function regionEditor(){
- form('常用城市和收款',`<p class="tip">只影响新安排。已有行程保留原来的城市和币种。</p>${regionFields(db.region)}${currencyField(db.region.currency,false,'常用收款币种')}<p class="meta">在日本也可以收人民币。切换城市会更新时区，收款币种和回程卡语言可独立选择。</p>`,'保存设置',data=>{
-  if(!data.city)return '请填写城市。'
-  db.region=regionFrom(data)
-  day=today()
-  changed('新行程默认使用 '+data.city+' 当地时间，收取'+unit(data.currency))
- })
- wireRegion()
-}
 const weekdays='日一二三四五六'
 const dayLabel=date=>`${Number(date.slice(5,7))}月${Number(date.slice(8))}日  周${weekdays[when(date).getUTCDay()]}`
 const getId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6)
@@ -152,14 +143,13 @@ function welcome(){
  return `<section class="arrival" aria-label="开始使用">
   <div class="welcome-art ${db.region.zone==='Asia/Tokyo'?'tokyo-day':''}">
    <span class="icon-text">${icon('sun',18)}${dayLabel(today())}${db.region.zone==='Asia/Tokyo'?' · 日本时间':''}</span>
-   <h1>约好见面了吗？</h1>
+   <h1>今天想做点什么？</h1>
   </div>
   <div class="welcome-body">
-   <h2>记下第一段行程</h2>
-   <p>先记下见面的时间和地点，路线和费用可以稍后补。</p>
-   ${btn('startTrip','新建行程','primary wide','plus')}
-   <div class="home-links">${btn('posterStart','做张可约卡','text','cal')}${account?btn('list','历史行程','text','book'):guestGuard('trips')}</div>
-  
+   ${welcomeAction('startTrip','route','我接到客人了','新建行程，先记时间和碰面地点')}
+   ${welcomeAction('posterStart','cal','我想发可约卡','选几个空档，生成图片和配文')}
+   ${welcomeAction('replyStart','chat','有人问我档期','选好时间和报价，复制回复给客人')}
+   <div class="home-links">${btn('favorites','收藏地点','text','heart')}${account?btn('list','历史行程','text','book'):guestGuard('trips')}</div>
   </div>
  </section>
  ${showImport?`<div class="welcome-import">${btn('move','导入这台设备上的访客记录','text','book')}</div>`:''}`
@@ -247,7 +237,7 @@ function archive(kind){
  const state=filters[kind]
  const all=Book.list(allowed(db.trips))
  const title=bills?'我的账单':'全部行程'
- const heading=`<div class="greet"><h1>${title}</h1>${all.length?btn('startTrip','新建行程','primary','plus'):''}</div>`
+ const heading=`<div class="greet"><h1>${title}</h1>${bills?btn('monthly','收入月报','secondary','bill'):all.length?btn('startTrip','新建行程','primary','plus'):''}</div>`
  if(!all.length){
   get('#main').innerHTML=`${heading}<section class="card no-records">${icon(bills?'bill':'route',32)}<h2>${bills?'还没有账单':'还没有行程'}</h2><p>${bills?'每段行程都有一张账单，服务费和定金可以稍后记。':'约好时间和地点后，就可以在这里记下行程。'}</p>${btn('startTrip','新建行程','primary','plus')}<div>${account?offerImport():guestGuard(kind)}</div></section>`
   return
@@ -395,7 +385,8 @@ function privateCard(t){
 function walk(t){
  const actions=`<section class="shortcuts" aria-label="随手用">${btn('tab:bill','本单账单','tool','book')}${btn('expense','记垫付','tool','bill')}${btn('return','回程卡','tool','train')}${t.done?btn('task','记待办','tool','edit'):btn('startTrip','新建行程','tool','plus')}</section>`
  const endCard=`<section class="card"><div class="row"><h2>${icon('sun')}辛苦了</h2>${btn('tab:bill','看账单','text','bill')}</div>${depositNote(t)}<p class="sub">${tasks(t).some(task=>!task.done)?'还有答应客人的事，已经留在待办里。':'把还想逛的店或回程信息留给客人吧。'}</p></section>`
- return `<div class="trip-cover">${hero(t)}${t.done?'':walkSummary(t)}</div>${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
+ const reuse=account&&Book.isPast(t)&&!isDemo(t.id)?btn('reuse',t.stops.slice(1).some(s=>!s.skip)?'用这条路线新建行程':'按这单的设置新建行程','secondary wide reuse-trip','copy'):''
+ return `<div class="trip-cover">${hero(t)}${t.done?'':walkSummary(t)}</div>${reuse}${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
 }
 function meetingEditor(t){
  form('碰面细节',
@@ -569,9 +560,9 @@ function plan(){
  ${account&&!db.trips.length&&!db.blocks.length&&localStorageAvailable()?`<section class="tip row"><span>这台设备上有访客记录，可以先核对再导入。</span>${btn('move','查看记录','text')}</section>`:''}
  <section class="card"><div class="heading"><div class="inline">${btn('prev','上周','text')}<h2>${Number(day.slice(0,4))} 年 ${Number(day.slice(5,7))} 月</h2>${btn('nextWeek','下周','text')}</div><input aria-label="跳转日期" type="date" id="jump" value="${day}"></div><div class="week">${dayButtons}</div></section>
  <div class="layout"><div class="stack"><section class="card"><div class="row"><h2>${dayLabel(day)}</h2>${btn('today','回到今天','text')}</div> ${lines||(guestPast?`<div class="tip">回看以前的安排，需要先登录。${guestGuard('trips')}</div>`:'<p class="tip">这天空着。可以接单，也可以好好休息。</p>')}
- <div class="actionbar">${btn('newBlock','加私人安排','text','plus')}${btn('available','生成可约卡','secondary','cal')}</div></section></div>
+ <div class="pair plan-share">${btn('available','生成可约卡','secondary','cal')}${btn('replyStart','回复档期','secondary','chat')}</div></section></div>
  <div class="stack"><section class="card"><h2>${icon('leaf')}这周的节奏</h2><div class="strong">${weekly.length} 次陪同 · ${Math.floor(length/60)} 小时${length%60?length%60+' 分钟':''}</div><p class="sub calm">绿色圆点是行程，金色圆点是私人安排。生成可约卡时，只会显示你选的空闲时段。</p></section>
- <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p></section></div></div>`
+ <section class="card"><div class="row"><h2>${icon('heart')}我的信息</h2>${btn('profile','修改','text','edit')}</div><h3>${escapeText(db.profile.name)||'给客人留个昵称吧'}</h3><p class="sub calm">${escapeText(db.profile.about)||'填写后可以用在自己的可约卡上。'}</p><div class="actionbar">${btn('defaults','收费与接单时间','text','tune')}${btn('favorites','收藏地点','text','pin')}</div></section></div></div>`
 }
 
 
@@ -659,18 +650,19 @@ function pendingPriceLabel(t){
  if(t.billing!=='hourly')return '待填一口价'
  return t.hourlyRate===null?'待填时薪':rateLabel(t)+' · 待确认时长'
 }
-function pricingFields(t,withDuration=false){
- const currency=t?.region.currency||db.region.currency
+function pricingFields(t,withDuration=false,seed=db.defaults){
+ const currency=t?.region.currency||seed.region?.currency||seed.currency
  const locked=Book.currencyLocked(t)
  const minutes=t?.billedMinutes
- const mode=t?.billing||'hourly'
+ const source=t||seed
+ const mode=source.billing
  const modeField=t?.extras.length?'<input name="billing" type="hidden" value="fixed"><div>一口价 · 已约定延长</div>':
   selectField('计费方式','billing',[['hourly','按小时'],['fixed','一口价']],mode)
  const optionalAmount=(label,key,value)=>amountField(label,key,value??'',currency).replace('required ','placeholder="可稍后填" ')
  return `<div class="two pricing-select">${modeField}${currencyField(currency,locked)}</div>
  ${locked?'<p class="meta">已有定金、收支或延长记录，本单沿用原币种。</p>':''}
  <fieldset class="fields" id="hourlyFields">
- ${optionalAmount('每小时收费','hourlyRate',t?.hourlyRate)}
+ ${optionalAmount('每小时收费','hourlyRate',source.hourlyRate)}
  ${withDuration?`<div class="duration-group"><strong>实际计费时长</strong><div class="two">
  ${field('小时','hours',minutes==null?'':Math.floor(minutes/60),'number','min="0" max="24" step="1" inputmode="numeric" placeholder="待确认"')}
  ${field('分钟','minutes',minutes==null?'':minutes%60,'number','min="0" max="59" step="1" inputmode="numeric" placeholder="0"')}</div>
@@ -678,7 +670,7 @@ function pricingFields(t,withDuration=false){
  <p class="tip" id="pricePreview" role="status"></p>
  </fieldset>
  <fieldset class="fields" id="fixedFields">
- ${optionalAmount('一口价总额','price',mode==='fixed'&&!t.pricePending?t.price:null)}
+ ${optionalAmount('一口价总额','price',mode==='fixed'&&!source.pricePending?source.price:null)}
  <p class="meta">填写整单服务费，定金和垫付单独记。</p></fieldset>
  ${!locked&&t?`<label class="check" id="currencyConfirm" hidden><input type="checkbox" name="currencyChecked">已核对新币种和金额，手帖不会自动换算。</label>`:''}`
 }
@@ -708,9 +700,16 @@ function wirePricing(t){
    input.step=10**-Book.digits(currency)
    input.previousElementSibling.querySelector('.cashUnit').textContent='（'+unit(currency)+'）'
   }
-  if(get('#pricingSummary'))get('#pricingSummary').textContent=(isHourly?'按小时':'一口价')+' · '+unit(currency)
+  const amount=isHourly?fields.hourlyRate.value:fields.price.value
+  if(get('#pricingSummary'))get('#pricingSummary').textContent=amount===''?(isHourly?'按小时':'一口价')+' · '+unit(currency):amount+' '+currency+(isHourly?'/小时':'')
+  const suggestion=get('#suggestedDeposit')
+  if(suggestion)suggestion.hidden=currency!==db.defaults.currency||!!fields.deposit.value
   if(!isHourly)return
   const preview=get('#pricePreview')
+  if(node.id==='defaultsForm'){
+   preview.textContent='新行程只带入单价。实际计费时长由你确认。'
+   return
+  }
   try{
    const terms=priceFrom(Object.fromEntries(new FormData(node)),t)
    const sample={...terms,region:{currency}}
@@ -722,8 +721,20 @@ function wirePricing(t){
   }catch(error){preview.textContent=error.message}
  }
  fields.billing.onchange=refresh
- fields.currency.onchange=()=>{if(confirm)fields.currencyChecked.checked=false;refresh()}
+ fields.currency.onchange=()=>{
+  if(confirm)fields.currencyChecked.checked=false
+  if(!t){
+   const amounts=[...node.querySelectorAll('[data-cash]')]
+   if(amounts.some(input=>input.value!=='')){
+    for(const input of amounts)input.value=''
+    get('#currencyNote').hidden=false
+   }
+  }
+  refresh()
+ }
  hourly.oninput=refresh
+ fixed.oninput=refresh
+ if(fields.deposit)fields.deposit.oninput=refresh
  refresh()
 }
 function unpricedBill(t){
@@ -853,22 +864,28 @@ function blockEditor(item,region=db.region){
  },item?btn('removeBlock:'+item.id,'移除','plain'):'')
 }
 
-function tripEditor(t){
- const region=t?.region||db.region
- const kind=t?.kind||'陪同'
+function tripEditor(t,source){
+ const seed=Book.tripDraft(db,source)
+ const region=t?.region||seed.region
+ const kind=t?.kind||seed.kind
  const types=[...new Set(['陪同','城市散步','购物陪同','旅拍陪同','翻译陪同','陪诊','接送陪同','商务陪同','其他陪同',kind])]
  const planned=t?.extras?.length>0
  const area=`<details class="regionedit"><summary id="regionTitle">城市设置</summary><div class="fields">${regionFields(region)}<p class="meta">更换城市不会改动收款币种。</p></div></details>`
  const name=field('行程名称','title',t?.title||'','text','maxlength="26" placeholder="不填就用碰面地点"')
  const typeAndSize=`<div class="two">${selectField('服务类型','kind',types.map(type=>[type,type]),kind)}${field('客人人数','people',t?.people||1,'number','min="1" max="30" required inputmode="numeric"')}</div>`
  const meeting=t?'':field('碰面地点','meet','','text','required maxlength="60" placeholder="车站出口、酒店大堂或商场门口"')
- const dateTime=field('日期','date',t?.date||day,'date','required')+timing(t?.start??780,t?.end??1020,'预计结束')
- const fee=pricingFields(t)
- const extras=t?'':`<details class="optional"><summary>费用和定金<span id="pricingSummary" class="meta"></span></summary><div class="fields">${fee}${amountField('实收定金','deposit','',region.currency).replace('required ','placeholder="没收就留空" ')}${depositPlan('returned')}</div></details>
- <details class="optional"><summary>人数、路线和偏好</summary><div class="fields">${name}${typeAndSize}${box('想去的地方，每行一站','route','',350)}${box('客人偏好（仅自己看）','wish')}</div></details>
+ const dateTime=field('日期','date',t?.date||(source?today(region):day),'date','required')+timing(t?.start??source?.start??780,t?.end??source?.end??1020,'预计结束')
+ const fee=pricingFields(t,false,seed)
+ const route=seed.route.join('\n')
+ const extraDeposit=db.defaults.deposit?`<button type="button" class="text suggest" id="suggestedDeposit">已收 ${money(db.defaults.deposit,{region:db.region})}，填入</button>`:''
+ const extras=t?'':`<details class="optional"><summary>费用和定金<span id="pricingSummary" class="meta"></span></summary><div class="fields">${fee}
+ ${currencyNote()}${amountField('实收定金','deposit','',region.currency).replace('required ','placeholder="没收就留空" ')}${extraDeposit}${depositPlan(db.defaults.plan)}
+ <label class="check"><input type="checkbox" name="rememberRates">记住这次的收费和定金约定</label><p class="meta">只作下次填写参考，实收定金仍需手动记录。</p></div></details>
+ <details class="optional" ${source?'open':''}><summary>人数、路线和偏好</summary><div class="fields">${name}${typeAndSize}${box('想去的地方，每行一站','route',route,Math.max(2000,route.length))}${favoritePicker()}${box('客人偏好（仅自己看）','wish')}</div></details>
  <details class="optional"><summary>从聊天记录填入时间和人数</summary>${box('仅在本机识别日期、时间和人数','chat','',800)}${btn('parse','识别并填入','text','edit')}<div class="meta" id="parsed"></div></details>`
- const fields=t?area+name+typeAndSize+dateTime+fee+(planned?'<p class="meta">双方已确认延长，原始时间和费用已锁定。</p>':''):area+meeting+dateTime+'<div class="folds">'+extras+'</div>'
- form(t?'编辑行程':'新建行程',fields,'保存行程',data=>{
+ const review=source?'<p class="tip">请核对路线并填写这次的碰面地点。上次的备注、备选地点、计费时长和收支都已清空。</p>':''
+ const fields=t?area+name+typeAndSize+dateTime+fee+(planned?'<p class="meta">双方已确认延长，原始时间和费用已锁定。</p>':''):review+area+meeting+dateTime+'<div class="folds">'+extras+'</div>'
+ form(t?'编辑行程':source&&route?'复用路线':'新建行程',fields,'保存行程',data=>{
   const title=data.title||(t?meetPlace(t):data.meet).slice(0,26)
   let terms
   try{terms=priceFrom(data,t)}catch(error){return error.message}
@@ -885,16 +902,32 @@ function tripEditor(t){
   if(t)Object.assign(t,update)
   else{
     const places=[data.meet,...data.route.split('\n').map(name=>name.trim()).filter(Boolean)]
+    if(places.length>10000||places.some(place=>place.length>500))return '每个地点请分行填写，单个地点不超过 500 字。'
+    if(data.rememberRates){
+     const deposit=data.deposit===''&&db.defaults.currency===data.currency?db.defaults.deposit:Number(data.deposit)||null
+     db.defaults=workSettings(data,terms,db.defaults,deposit)
+     db.region={...db.region,currency:data.currency}
+    }
     const entry={...update,deposit:{amount:+data.deposit,plan:data.depositPlan,applied:0,returned:0,log:[]},tasks:[],id:getId(),wish:data.wish,note:'',extras:[],expenses:[],paid:0,stops:places.map((title,i)=>({title,text:i?'':'集合地点'}))}
     db.trips.push(entry)
     db.id=entry.id
   }
   if(!t)filters=archiveState()
   day=update.date;page='walk'
-  changed('行程已保存',true,'trip',billed?'bill':'')
+  changed('行程已保存',true,'trip',billed?'bill':'',t?'':'trip_create',source&&placesReused(seed.route,data.route)?'reuse':'')
  },t?btn('cancelTrip','取消行程','plain'):'')
  wireRegion()
  wirePricing(t)
+ if(!t){
+  recordUse('trip_start')
+  wireFavoritePicker('route')
+  const suggestion=get('#suggestedDeposit')
+  if(suggestion)suggestion.onclick=()=>{
+   const input=sheet.querySelector('input[name="deposit"]')
+   input.value=db.defaults.deposit
+   input.dispatchEvent(new Event('input'))
+  }
+ }
  if(planned)for(const name of ['date','start','end','price'])sheet.querySelector('[name="'+name+'"]').readOnly=true
 }
 
@@ -906,7 +939,7 @@ function parseChat(){
  const count=str.match(/(\d{1,2})\s*(?:位|人)/)
  const done=[]
  if(date){
-   const candidate=(date[1]||day.slice(0,4))+'-'+two(+date[2])+'-'+two(+date[3])
+   const candidate=(date[1]||(fields.date.value||today()).slice(0,4))+'-'+two(+date[2])+'-'+two(+date[3])
    if(Number.isFinite(when(candidate).getTime())&&dayKey(when(candidate))===candidate){fields.date.value=candidate;done.push('日期')}
  }
  times.slice(0,2).forEach((match,index)=>{
@@ -925,12 +958,22 @@ function stopEditor(t,i){
  ${btn('skip:'+i,current.skip?'列入计划':'改成备选','secondary')}
  ${i<t.stops.length-1?btn('later:'+i,'往后移','plain'):''}${i>1?btn('earlier:'+i,'往前移','plain'):''}
  ${btn('removeStop:'+i,'移除','plain')}</div>`:''
- form(current?'调整地点':'加一个地点',field('地点','title',current?.title||'','text','required maxlength="60"')+box('想做什么（写在行程单上）','text',current?.text||'',100)+variants,'保存',data=>{
+ const favorite=`<label class="check"><input type="checkbox" name="collect">把地点名收藏到「${escapeText(t.region.city)}」</label>`
+ form(current?'调整地点':'加一个地点',(current?'':favoritePicker())+field('地点','title',current?.title||'','text','required maxlength="60"')+box('想做什么（写在行程单上）','text',current?.text||'',100)+favorite+variants,'保存',data=>{
   if(!data.title)return '请填上地点。'
+  const collect=data.collect
+  delete data.collect
+  if(collect){
+   const place={title:data.title,city:t.region.city,note:'',id:getId()}
+   const issue=favoriteIssue(place)
+   if(issue)return issue
+   db.favorites.unshift(place)
+  }
   if(current){if(current.title!==data.title){current.rest=false;current.done=false}Object.assign(current,data)}
   else t.stops.push(data)
-  changed('路线已更新',false,'trip')
+  changed(collect?'已更新路线并收藏地点':'路线已更新',false,'trip',collect?'favorite':'')
  })
+ if(!current)wireFavoritePicker('title')
 }
 
 function expenseEditor(t,own,i){
@@ -969,38 +1012,157 @@ function recordExtension(t){
 function profileFields({name,about}){
  return field('公开昵称','name',name,'text','maxlength="14"')+box('介绍自己和擅长的事','about',about,86)
 }
-function availability(previous){
- const local=wall(db.region)
- const now=local.getUTCHours()*60+local.getUTCMinutes()
- const late=day===today()&&now>=780
- const date=day<today()||late?dayKey(when(today(),1)):day
- const info=previous||db.profile
- const include=previous?!!previous.include:true
- form('挑一个空闲时段',`<div class="tip">只展示你选的空档、服务和公开信息。客人信息和私人安排不会出现。</div>`+
- field('日期','date',previous?.date||date,'date',`required min="${today()}"`)+
- timing(previous?min(previous.start):780,previous?min(previous.end):1020)+
- field('想提供的服务','kind',previous?.kind||'城市散步 · 购物陪同','text','required maxlength="20"')+
+const availabilityEntries=()=>[...db.trips,...db.blocks].filter(row=>!isDemo(row.id))
+function availability(previous,mode='poster'){
+ const reply=mode==='reply'
+ if(!previous)recordUse(reply?'reply_start':'poster_start')
+ const {region,defaults,profile}=db
+ const local=region.zone==='Asia/Tokyo'?'日本时间':'当地时间'
+ const info=previous||profile
+ const include=previous?!!previous.include:!!(profile.name||profile.about)
+ const hourly=defaults.billing==='hourly'
+ const value=hourly?defaults.hourlyRate:defaults.price
+ const quote=value==null?'':hourly?'每小时 '+money(value,{region})+'，按双方确认的实际时长计费。':'一口价 '+money(value,{region})+'。'
+ const initialDate=page==='plan'&&day>today()?day:today()
+ let period=previous?.period||(initialDate>today()?'custom':'recent')
+ let options=[]
+ const periods=[['recent','未来 7 天'],['next','下周'],['custom','自选日期']]
+ const offer=quote?`<label class="check reply-rate"><input type="checkbox" name="rate" ${previous?.rate===false?'':'checked'}>附上报价 · ${escapeText(quote)}</label>`:'<p class="meta">尚未设置常用报价，可以在回复里直接补充。</p>'
+ const service=field('想提供的服务','kind',previous?.kind??'城市散步 · 购物陪同','text','required maxlength="20"')+
  `<div class="public-info"><label class="check"><input name="include" type="checkbox" ${include?'checked':''}>在卡片和小红书配文中介绍我</label>
- <details class="optional" ${info.name||info.about||!include?'':'open'}><summary>关于我 · ${escapeText(info.name)||'填写公开信息'}</summary>
- <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`,'生成可约卡',data=>{
-  if(data.date<today())return '请选择今天或以后的日期。'
-  if(!data.kind)return '请填上想提供的服务。'
-  const problem=checkHours(data.date,min(data.start),min(data.end))
-  if(problem)return problem
-  if(data.date===today()&&min(data.start)<wall(db.region).getUTCHours()*60+wall(db.region).getUTCMinutes())return '请选择还没开始的时段。'
-  poster(data)
+ <details class="optional" ${include?'':'hidden'}><summary>关于我 · ${escapeText(info.name)||'填写公开信息'}</summary>
+ <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`
+ form(reply?'回复客人档期':'挑选可约时段',`
+ <div class="slot-picker">
+  <div class="row"><strong>${escapeText(region.city)} · ${local}</strong><button type="button" class="text" id="slotPrefs">${icon('tune',16)}常用设置</button></div>
+  <p class="meta">${time(defaults.start)} – ${time(defaults.end)} · 至少 ${durationLabel(defaults.minMinutes)}${defaults.buffer?' · 前后各留 '+defaults.buffer+' 分钟':''}</p>
+  <div class="slot-periods" role="group" aria-label="日期范围">${periods.map(([key,title])=>`<button type="button" data-period="${key}">${title}</button>`).join('')}</div>
+  <div id="slotChoices"></div>
+ </div>${reply?offer:service}`,reply?'预览回复':'生成可约卡',data=>{
+  const slots=selected().sort(Availability.byStart)
+  const issue=Availability.check(db,availabilityEntries(),slots)
+  if(issue)return issue
+  if(!reply&&!data.kind)return '请填上想提供的服务。'
+  const draft={...data,period,slots,rate:quote?!!data.rate:undefined}
+  if(reply)availabilityReply(draft,draft.rate?quote:'')
+  else poster(draft)
  })
- const toggle=get('[name=include]'),details=get('.public-info details')
- details.hidden=!toggle.checked
- toggle.onchange=()=>{details.hidden=!toggle.checked;details.open=toggle.checked}
+ const node=sheet.querySelector('form'),choices=get('#slotChoices')
+ node.classList.add('slot-form')
+ const error=node.querySelector('.err')
+ if(!reply){
+  const toggle=node.elements.include,details=node.querySelector('.public-info details')
+  toggle.onchange=()=>{details.hidden=!toggle.checked;details.open=toggle.checked}
+ }
+ function selected(){
+  if(period==='custom')return Array.from(choices.querySelectorAll('.manual-slot'),row=>({
+   date:row.querySelector('[name=date]').value,
+   start:min(row.querySelector('[name=start]').value),end:min(row.querySelector('[name=end]').value)
+  }))
+  return Array.from(choices.querySelectorAll('input:checked'),input=>options[+input.value])
+ }
+ function customSlot(date){
+  const [first]=Availability.suggest(db,availabilityEntries(),date)
+  return first||{date,start:defaults.start,end:defaults.end}
+ }
+ function renderSlots(picked){
+  error.textContent=''
+  for(const button of node.querySelectorAll('[data-period]'))button.setAttribute('aria-pressed',String(button.dataset.period===period))
+  if(period==='custom'){
+   if(!picked.length)picked=[options[0]||customSlot(initialDate)]
+   choices.innerHTML=`<p class="meta">可在常用时段外另选，仍会核对已占用和预留的时间。</p>`+
+    picked.map((slot,i)=>`<div class="manual-slot">
+     <div class="row">${field('日期','date',slot.date,'date',`min="${today()}" max="9999-12-31" required`)}
+     ${picked.length>1?`<button type="button" class="text" data-remove="${i}" aria-label="移除时段 ${i+1}">移除</button>`:''}</div>
+     ${timing(slot.start,slot.end)}</div>`).join('')+
+    (picked.length<Availability.maxSlots?`<button type="button" class="text wide" id="slotAdd">${icon('plus',16)}再加一个时段</button>`:'')
+   for(const button of choices.querySelectorAll('[data-remove]'))button.onclick=()=>renderSlots(selected().filter((s,i)=>i!==+button.dataset.remove))
+   const add=choices.querySelector('#slotAdd')
+   if(add)add.onclick=()=>{
+    const slots=selected(),last=slots.at(-1)
+    const next=last.date&&last.date<'9999-12-31'?dayKey(when(last.date,1)):today()
+    renderSlots([...slots,customSlot(next)])
+    choices.querySelector('#slotAdd,.manual-slot:last-child')?.scrollIntoView({block:'nearest'})
+   }
+   return
+  }
+  options=Availability.suggest(db,availabilityEntries(),period)
+  if(!options.length){
+   choices.innerHTML='<p class="tip">这几天没有符合设置的空档。可以换个日期，或调整常用设置。</p>'
+   return
+  }
+  choices.innerHTML=`<div class="row"><span class="meta" id="slotCount" aria-live="polite"></span>
+   <button type="button" id="slotAll" class="text"></button></div>
+   <div class="slot-grid">${options.map((s,i)=>{
+    const checked=picked.some(p=>p.date===s.date&&p.start===s.start&&p.end===s.end)
+    return `<label><input type="checkbox" value="${i}" ${checked?'checked':''}><span>${dayLabel(s.date)}<strong>${time(s.start)} – ${time(s.end)}</strong></span></label>`
+   }).join('')}</div>
+   <p class="meta">只分享勾选的时段。选好后点「自选日期」可调整。</p>`
+  const all=get('#slotAll'),boxes=choices.querySelectorAll('input')
+  function refresh(){
+   const count=selected().length
+   error.textContent=''
+   get('#slotCount').textContent='已选 '+count+' 个空档'+(boxes.length>Availability.maxSlots?' · 最多 '+Availability.maxSlots+' 个':'')
+   all.hidden=boxes.length>Availability.maxSlots&&!count
+   all.textContent=count===boxes.length||boxes.length>Availability.maxSlots?'清空':'全选'
+  }
+  all.onclick=()=>{
+   const checked=boxes.length<=Availability.maxSlots&&selected().length!==boxes.length
+   boxes.forEach(box=>{box.checked=checked})
+   refresh()
+  }
+  for(const box of boxes)box.onchange=()=>{
+   if(selected().length>Availability.maxSlots){box.checked=false;error.textContent='最多可选 '+Availability.maxSlots+' 个时段。';return}
+   refresh()
+  }
+  refresh()
+ }
+ for(const button of node.querySelectorAll('[data-period]'))button.onclick=()=>{
+  if(period===button.dataset.period)return
+  const picked=selected()
+  period=button.dataset.period
+  renderSlots(picked)
+ }
+ get('#slotPrefs').onclick=()=>{
+  const current={...Object.fromEntries(new FormData(node)),period,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined}
+  defaultsEditor(()=>availability(current,mode))
+ }
+ renderSlots(previous?.slots||[])
+}
+const availabilityWindows=slots=>slots.map(s=>({date:s.date.slice(0,4)+'年'+dayLabel(s.date),start:time(s.start),end:time(s.end)}))
+async function copyAvailability(editor,feedback,slots,feature){
+ const issue=Availability.check(db,availabilityEntries(),slots)
+ if(issue){feedback.textContent=issue;return}
+ if(!editor.value.trim()){feedback.textContent='先写点想说的话吧。';return}
+ let ok=false
+ try{await navigator.clipboard.writeText(editor.value);ok=true}
+ catch{
+  editor.focus()
+  editor.select()
+  editor.setSelectionRange(0,editor.value.length)
+  try{ok=document.execCommand('copy')}catch{}
+ }
+ if(!editor.isConnected||!sheet.open)return
+ if(ok&&feature)recordUse(feature)
+ feedback.textContent=ok?'已复制，发送前记得核对时间。':'已选中文字，长按即可复制。'
+}
+function availabilityReply(data,quote){
+ const text=Availability.reply(db.region,availabilityWindows(data.slots),quote)
+ modal('给客人的回复',`<p class="sub">核对时间与报价，可以直接修改。不会占用档期。</p>
+  <textarea aria-label="可编辑回复" class="copybox" id="replyDraft" rows="10">${escapeText(text)}</textarea>
+  <div class="err" role="status"></div><div class="pair">${btn('changeSlots','重选时段','plain','cal')}${btn('copyReply','复制回复','primary','copy')}</div>`)
+ get('[data-do=changeSlots]').onclick=()=>availability(data,'reply')
+ get('[data-do=copyReply]').onclick=()=>copyAvailability(get('#replyDraft'),sheet.querySelector('.err'),data.slots,'reply_copy')
 }
 function poster(data){
- const date=data.date.slice(0,4)+'年'+dayLabel(data.date)
+ const windows=availabilityWindows(data.slots)
+ const {date,start,end}=windows[0]
  const {city,zone}=db.region
  const {name='',about=''}=data.include?data:{}
- const text=Book.captions({city,zone,name,about,kind:data.kind,date,start:data.start,end:data.end})
+ const text=Book.captions({city,zone,name,about,kind:data.kind,windows})
+ const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
  modal('我的可约卡',`<div class="poster-shelf">
- <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,date,data.start+' – '+data.end,name,about].filter(Boolean).join(' '))}"></canvas>
+ <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,local,...windows.map(s=>s.date+' '+s.start+' – '+s.end),name,about].filter(Boolean).join(' '))}"></canvas>
  ${pictureControls()}
  <div class="row caption-note"><strong>配文可编辑</strong>${btn('editPoster','修改卡片','text','edit')}</div>
  <div class="pair caption-pick">${btn('captionRed','小红书配文','secondary','edit')}${btn('captionFriends','朋友圈配文','secondary','chat')}</div>
@@ -1026,20 +1188,13 @@ function poster(data){
  get('[data-do=captionRed]').onclick=()=>choose('red')
  get('[data-do=captionFriends]').onclick=()=>choose('moments')
  const feedback=get('#captionBox .err')
- get('[data-do=copyDraft]').onclick=async()=>{
-  if(!editor.value.trim()){feedback.textContent='先写点想说的话吧。';return}
-  try{
-   await navigator.clipboard.writeText(editor.value)
-   feedback.textContent='已复制，发布前记得核对时间。'
-  }catch{
-   editor.focus()
-   editor.select()
-   editor.setSelectionRange(0,editor.value.length)
-   let ok=false
-   try{ok=document.execCommand('copy')}catch{}
-   feedback.textContent=ok?'配文已复制。':'已选中配文，长按文字即可复制。'
-  }
- }
+ get('[data-do=copyDraft]').onclick=()=>copyAvailability(editor,feedback,data.slots)
+ const tools=sheet.querySelector('.picture-tools')
+ tools.addEventListener('click',event=>{
+  if(!event.target.closest('button'))return
+  const issue=Availability.check(db,availabilityEntries(),data.slots)
+  if(issue){event.stopPropagation();tools.querySelector('.meta').textContent=issue}
+ },true)
  function draw(){
   if(!canvas.isConnected)return
   const intro=about||'告诉我你想去的地方，我们一起商量怎么走。'
@@ -1054,35 +1209,53 @@ function poster(data){
     lines[lines.length-1]+=char
    }
   }
-  // 兼容早期备份里更长的介绍，不静默截断。
-  canvas.height=Math.max(1440,1180+lines.length*54)
+  // 多时段优先缩短插画，保留时间与介绍的字号。旧备份介绍特别长时延展画布。
+  const n=windows.length,step=n>10?56:n>7?62:n>4?70:88
+  const panel=Math.max(244,44+n*step)
+  const imageH=Math.max(196,Math.min(462,1440-474-panel-lines.length*54))
+  const top=imageH+256,profileTop=top+panel+68
+  canvas.height=Math.max(1440,profileTop+150+lines.length*54)
   ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,canvas.height)
   if(image.naturalWidth){
-   const scale=Math.max(1080/image.naturalWidth,462/image.naturalHeight)
+   const scale=Math.max(1080/image.naturalWidth,imageH/image.naturalHeight)
    const width=image.naturalWidth*scale,height=image.naturalHeight*scale
-   ctx.save();ctx.beginPath();ctx.rect(0,0,1080,462);ctx.clip()
-   ctx.drawImage(image,(1080-width)*.85,(462-height)/2,width,height)
+   ctx.save();ctx.beginPath();ctx.rect(0,0,1080,imageH);ctx.clip()
+   ctx.drawImage(image,(1080-width)*.85,(imageH-height)/2,width,height)
    ctx.restore()
   }
-  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,550,936)
+  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,top-168,n>1?590:936)
+  if(n>1){
+   ctx.textAlign='right';ctx.font='38px sans-serif';ctx.fillText(local,1006,top-168,320)
+   ctx.textAlign='left'
+  }
   ctx.font='bold 76px serif'
   const size=Math.min(76,Math.floor(76*944/ctx.measureText(data.kind).width))
-  ctx.font='bold '+size+'px serif';ctx.fillText(data.kind,68,654,944)
-  ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,718,944,244,32);ctx.fill()
-  ctx.fillStyle='#143e36';ctx.font='500 45px sans-serif';ctx.fillText(date,111,802,855)
-  ctx.font='bold 72px sans-serif';ctx.fillText(data.start+' – '+data.end,106,910,536)
-  ctx.font='38px sans-serif';ctx.fillStyle='#516d60';ctx.textAlign='right';ctx.fillText(zone==='Asia/Tokyo'?'日本时间':city+'当地时间',967,905,300)
-  ctx.textAlign='left'
-  if(name||about){
-   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,1030,184,74,37);ctx.fill()
-   ctx.fillStyle='#825223';ctx.font='600 38px sans-serif';ctx.fillText('关于我',102,1080)
-   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText(name,282,1084,730)
+  ctx.font='bold '+size+'px serif';ctx.fillText(data.kind,68,top-64,944)
+  ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,top,944,panel,32);ctx.fill()
+  ctx.fillStyle='#143e36'
+  if(n===1){
+   ctx.font='500 45px sans-serif';ctx.fillText(date,111,top+84,855)
+   ctx.font='bold 72px sans-serif';ctx.fillText(start+' – '+end,106,top+192,536)
+   ctx.font='38px sans-serif';ctx.fillStyle='#516d60';ctx.textAlign='right';ctx.fillText(local,967,top+187,300)
+   ctx.textAlign='left'
   }else{
-   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText('想怎么逛？来聊聊吧。',72,1084)
+   windows.forEach((s,i)=>{
+    const y=top+(panel-n*step)/2+(i+.5)*step+14
+    ctx.font='500 38px sans-serif';ctx.fillText(s.date,108,y,470)
+    ctx.textAlign='right';ctx.font='bold 44px sans-serif';ctx.fillText(s.start+' – '+s.end,970,y,368)
+    ctx.textAlign='left'
+   })
+  }
+  if(name||about){
+   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,profileTop,184,74,37);ctx.fill()
+   ctx.fillStyle='#825223';ctx.font='600 38px sans-serif';ctx.fillText('关于我',102,profileTop+50)
+   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText(name,282,profileTop+54,730)
+  }else{
+   ctx.fillStyle='#183c33';ctx.font='bold 48px serif';ctx.fillText('想怎么逛？来聊聊吧。',72,profileTop+54)
   }
   ctx.font='40px sans-serif';ctx.fillStyle='#48655b'
-  lines.forEach((line,i)=>ctx.fillText(line,72,1176+i*54,936))
-  presentPicture(canvas,city+'可约-'+data.date+'.png','poster')
+  lines.forEach((line,i)=>ctx.fillText(line,72,profileTop+146+i*54,936))
+  presentPicture(canvas,city+'可约-'+data.slots[0].date+'.png','poster')
  }
  image.onload=draw;image.onerror=draw;image.src=zone==='Asia/Tokyo'?'ginza.webp':'walk.webp'
 }
@@ -1090,6 +1263,17 @@ function poster(data){
 async function action(command){
  const [key,arg]=command.split(':')
  const i=Number(arg),t=trip()
+ if(key==='defaults'){defaultsEditor();return}
+ if(key==='monthly'){showMonthlyReport();return}
+ if(key==='replyStart'){availability(undefined,'reply');return}
+ if(key==='reuse'&&account&&t&&Book.isPast(t)&&!isDemo(t.id)){tripEditor(null,t);return}
+ if(key==='favorites'){favoriteList();return}
+ if(key==='addFavorite'){favoriteEditor();return}
+ if(key==='favorite'||key==='removeFavorite'){
+  const place=db.favorites.find(item=>item.id===arg)
+  if(place)key==='favorite'?favoriteEditor(place):removeFavorite(place)
+  return
+ }
  if(key==='install'){HomeScreen.guide();return}
  if(key==='dismissInstall'){HomeScreen.dismiss();return}
  if(key==='reviewDeposits'&&account){reviewDeposits(arg);return}
@@ -1133,7 +1317,10 @@ async function action(command){
     page=startPage()
     if(page==='plan')page='welcome'
    }
-   if(page==='plan')day=fromDetail&&t?t.date:today()
+   if(page==='plan'){
+    day=fromDetail&&t?t.date:today()
+    recordUse('schedule_view')
+   }
    get('#notice').textContent=''
    sheet.close();render();window.scrollTo(0,0);return
  }
@@ -1204,6 +1391,7 @@ async function action(command){
  }
 
  if(['prev','nextWeek','today','date'].includes(key)){
+   recordUse('schedule_view')
    day=key==='date'?arg:key==='today'?today():dayKey(when(day,key==='prev'?-7:7));render();return
  }
  if(!account&&key==='newBlock'&&day<today()){signInForHistory();return}
@@ -1241,7 +1429,7 @@ document.addEventListener('change',event=>{
    const entry=tasks(trip())[Number(event.target.dataset.task)]
    if(entry){entry.done=event.target.checked;save('trip');render()}
  }
- if(event.target.id==='jump'&&event.target.value){day=event.target.value;render()}
+ if(event.target.id==='jump'&&event.target.value){day=event.target.value;recordUse('schedule_view');render()}
 })
 sheet.addEventListener('click',event=>{
  if(event.target!==sheet||sheet.oncancel)return

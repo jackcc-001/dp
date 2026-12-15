@@ -2,9 +2,15 @@
 
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { randomUUID } = require('node:crypto')
+const { randomUUID, randomBytes } = require('node:crypto')
 const { PGlite } = require('@electric-sql/pglite')
-const { overview, features } = require('../lib/metrics')
+const { overview, features, analysis } = require('../lib/metrics')
+const { init } = require('../scripts/init')
+const { createHandler } = require('../lib/service')
+const { context: authContext } = require('../lib/auth')
+
+const completed = ['trip', 'schedule', 'bill', 'poster', 'returncard', 'share',
+  'trip_create', 'reply_copy', 'reuse', 'month_report', 'favorite']
 
 test('运营统计按日本自然日和账号去重', async context => {
   const database = new PGlite()
@@ -24,7 +30,7 @@ test('运营统计按日本自然日和账号去重', async context => {
 
   await context.test('空账号无分母，趋势补齐跨年的 14 天', async () => {
     const empty = await overview(query, today)
-    assert.deepEqual(features, ['open', 'trip', 'schedule', 'bill', 'poster', 'returncard', 'share'])
+    assert.deepEqual(features, ['open', ...completed, 'schedule_view', 'trip_start', 'poster_start', 'reply_start'])
     assert.deepEqual(empty, {
       today, total: 0, activeToday: 0, newToday: 0, activeWeek: 0, usedWeek: 0, repeatWeek: 0, pending: 0,
       retention: [
@@ -35,8 +41,13 @@ test('运营统计按日本自然日和账号去重', async context => {
         day: new Date(Date.UTC(2025, 11, 20 + index)).toISOString().slice(0, 10),
         active: 0, registered: 0, used: 0, guests: 0
       })),
-      features: features.slice(1).map(key => ({key, users: 0}))
+      features: completed.map(key => ({key, users: 0}))
     })
+    const idle = await analysis(query, today)
+    assert.deepEqual(idle.firstWeek, {eligible: 0, used: 0, repeated: 0})
+    assert.deepEqual(idle.secondWeek, {eligible: 0, used: 0, activated: 0, continued: 0})
+    assert.ok(idle.features.every(row => !row.users && !row.repeated))
+    assert.ok(idle.steps.every(row => !row.started && !row.completed))
   })
 
   // 每行代表一个账号，日期数字为相对 today 的偏移量。
@@ -83,7 +94,9 @@ test('运营统计按日本自然日和账号去重', async context => {
     assert.deepEqual(stats.trend.at(-1), {day: today, active: 3, registered: 2, used: 2, guests: 4})
     assert.deepEqual(stats.features, [
       {key: 'trip', users: 2}, {key: 'schedule', users: 0}, {key: 'bill', users: 3},
-      {key: 'poster', users: 0}, {key: 'returncard', users: 0}, {key: 'share', users: 1}
+      {key: 'poster', users: 0}, {key: 'returncard', users: 0}, {key: 'share', users: 1},
+      {key: 'trip_create', users: 0}, {key: 'reply_copy', users: 0}, {key: 'reuse', users: 0},
+      {key: 'month_report', users: 0}, {key: 'favorite', users: 0}
     ])
   })
   await context.test('跨过午夜后移出 30 天前的注册，并计入刚结束的观察日', async () => {
@@ -93,4 +106,111 @@ test('运营统计按日本自然日和账号去重', async context => {
       { offset: 2, eligible: 3, returned: 2, used: 1 }
     ])
   })
+  await context.test('打开编辑界面、查看档期计为回访，不能当作实际操作', async () => {
+    await database.exec('TRUNCATE users, activity')
+    await member(-3, [[-2, 'trip_start', 'poster_start', 'reply_start'], [-1, 'schedule_view'], [0, 'reply_copy']])
+    const view = await overview(query, today)
+    assert.deepEqual(view.retention, [
+      {offset: 1, eligible: 1, returned: 1, used: 0},
+      {offset: 2, eligible: 1, returned: 1, used: 0}
+    ])
+    assert.equal(view.usedWeek, 1)
+    assert.equal(view.repeatWeek, 0)
+    assert.equal(view.features.find(row => row.key === 'reply_copy').users, 1)
+    const detail = await analysis(query, today)
+    assert.equal(detail.used, 0)
+    assert.equal(detail.features.find(row => row.key === 'schedule_view').users, 1)
+    assert.equal(detail.features.find(row => row.key === 'reply_copy').users, 0)
+  })
+  await context.test('首周、次周均观察到期后才纳入，分开看次周使用和首周用户继续使用', async () => {
+    await database.exec('TRUNCATE users, activity')
+    await member(-31, [[-30, 'trip']])
+    await member(-30, [[-30, 'trip_create','trip','reuse'], [-24,'bill'], [-17,'favorite']])
+    await member(-14, [[-14,'trip_start'], [-8,'schedule_view'], [-7,'reply_copy'], [-1,'month_report']])
+    await member(-14, [[-14,'trip','bill'], [-1,'schedule_view']])
+    await member(-13, [[-13,'trip'], [-6,'bill']])
+    await member(-7, [[-7,'month_report'], [-1,'bill']])
+    await member(-6, [[-4,'trip']])
+    const detail = await analysis(query, today)
+    assert.deepEqual(detail.firstWeek, {eligible: 5, used: 4, repeated: 2})
+    assert.deepEqual(detail.secondWeek, {eligible: 3, used: 2, activated: 2, continued: 1})
+  })
+  await context.test('分清跨日新建和编辑、制卡与新建的顺序、同日完成及四周连续使用', async () => {
+    await database.exec('TRUNCATE users, activity')
+    await member(-30, [[-30,'trip_create'], [-28,'poster','poster_start'], [-7,'trip_start'],
+      [-2,'poster','poster_start'], [-1,'trip_create','trip_start']])
+    await member(-30, [[-27,'trip_create','trip'], [-6,'poster','poster_start','trip_create','trip_start'],
+      [-5,'poster','poster_start']])
+    await member(-30, [[-28,'trip_create'], [-2,'poster','poster_start','trip','trip_start','reply_start'],
+      [-1,'reply_copy'], [0,'trip_create']])
+    await member(-30, [[-7,'poster_start','reply_start','reply_copy'], [-3,'poster_start'],
+      [-2,'poster','poster_start'], [-1,'reply_start']])
+    await member(-31, [[-27,'poster'], [-7,'poster_start'], [-6,'poster'], [-4,'schedule_view'],
+      [-3,'schedule_view'], [-2,'reply_start']])
+    await member(-31, [[-28,'favorite'], [-20,'reply_copy'], [-14,'month_report'], [-7,'bill'], [0,'trip_create']])
+    const detail = await analysis(query, today)
+    assert.equal(detail.used, 6)
+    assert.equal(detail.consistent, 1)
+    assert.deepEqual(detail.cards, {users: 4, missing: 1, earlier: 1, same: 1, later: 1})
+    const feature = key => detail.features.find(row => row.key === key)
+    assert.deepEqual(feature('trip_create'), {key: 'trip_create', users: 3, repeated: 1})
+    assert.deepEqual(feature('poster'), {key: 'poster', users: 5, repeated: 3})
+    assert.deepEqual(feature('schedule_view'), {key: 'schedule_view', users: 1, repeated: 1})
+    assert.deepEqual(detail.steps, [
+      {key:'trip_start', started:3, completed:2},
+      {key:'poster_start', started:5, completed:4},
+      {key:'reply_start', started:3, completed:1}
+    ])
+    assert.doesNotMatch(JSON.stringify(detail), /user_id|username|book|profile|guest|[a-f0-9]{8}-[a-f0-9]{4}/)
+  })
+})
+
+test('旧库连续升级保留活动，新增事件按日去重，分析接口只允许管理员', async t => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  const query = async (sql,params=[]) => (await db.query(sql,params)).rows
+  const migrate = statements => db.transaction(async tx => {
+    for (const sql of statements) await tx.exec(sql)
+  })
+  await db.exec(`
+    CREATE TABLE users (id uuid PRIMARY KEY, registered_on date NOT NULL);
+    CREATE TABLE activity (
+      user_id uuid NOT NULL REFERENCES users(id), day date NOT NULL,
+      feature text NOT NULL CHECK (feature IN ('open','trip','schedule','bill','poster','returncard','share')),
+      PRIMARY KEY(user_id, day, feature)
+    );
+  `)
+  const userId=randomUUID()
+  const adminPath=randomBytes(16).toString('hex'), adminPassword=randomBytes(20).toString('hex')
+  const handler=createHandler({query,adminPath,adminPassword})
+  const headers={host:'test.invalid',origin:'https://test.invalid','content-type':'application/json'}
+  const userToken=randomBytes(32).toString('hex')
+  const cookie='__Host-walkbook_user='+userToken
+  const {today,sid}=authContext({headers:{...headers,cookie}},null,query,false,adminPassword)
+  await query('INSERT INTO users VALUES ($1,$2::date - 9)',[userId,today])
+  await query("INSERT INTO activity VALUES ($1,$2::date-1,'poster')",[userId,today])
+  await init({migrate})
+  await query("INSERT INTO sessions VALUES ($1,$2,now()+interval '1 hour')",[sid,userId])
+  async function request(path,body,session,status){
+    const req={url:path,method:body?'POST':'GET',headers:{...headers,cookie:session},body}
+    const res={setHeader(k,v){if(k==='Set-Cookie')this.cookie=v.split(';')[0]},end(value){this.body=JSON.parse(value)}}
+    await handler(req,res)
+    assert.equal(res.statusCode,status,res.body.error)
+    return res
+  }
+  const endpoint='/'+adminPath+'/analysis'
+  await request(endpoint,null,'',401)
+  await request(endpoint,null,cookie,401)
+  await request('/api/analysis',null,cookie,404)
+  await request('/api/activity',{feature:'trip_create',note:'隐私'},cookie,400)
+  for(const feature of [...features,'trip_create'])await request('/api/activity',{feature},cookie,200)
+  await init({migrate})
+  const [{n}]=await query('SELECT count(*)::int AS n FROM activity')
+  assert.equal(n,features.length+1)
+  await assert.rejects(query("INSERT INTO activity VALUES ($1,$2,'bad_feature')",[userId,today]), {code:'23514'})
+  const login=await request('/'+adminPath+'/login',{password:adminPassword},'',200)
+  const {body}=await request(endpoint,null,login.cookie,200)
+  assert.equal(body.features.find(row=>row.key==='poster').users,1)
+  assert.equal(body.cards.users,0)
+  assert.ok(!JSON.stringify(body).includes(userId))
 })
