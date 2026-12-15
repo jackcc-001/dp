@@ -236,6 +236,61 @@ test('小红书按服务给出话题，朋友圈简短且不重复个人资料',
  assert.equal(moments.split('\n').length,2)
  assert.match(Book.captions({...info,kind:'接机'}).red,/行李/)
 })
+test('每项常用服务在小红书有对应场景和话题，朋友圈有简短的专属邀约',()=>{
+ const base={city:'大阪',zone:'Asia/Tokyo',date:'2026年12月19日  周六',start:'13:00',end:'17:00'}
+ for(const [kind,topic,feature,invitation] of [
+  ['城市散步','城市散步','小街','哪条街'],
+  ['购物陪同','逛街','收藏夹','店名'],
+  ['拍照陪同','旅拍','旅行照','拍照风格'],
+  ['美食探店','美食探店','想吃','想吃什么'],
+  ['亲子出游','亲子游','带娃','孩子'],
+  ['长辈陪同','家庭旅行','歇脚','陪家人'],
+  ['动漫巡礼','动漫巡礼','场景','作品'],
+  ['日语沟通','日语交流','点餐','日语'],
+  ['咖啡巡店','咖啡探店','喫茶店','咖啡'],
+  ['交通引导','交通出行','换乘','换乘'],
+  ['行程规划','行程规划','片区','想去的地方'],
+  ['商务陪同','商务出行','展会','哪一段陪同'],
+  ['接送陪同','出行','行李','碰面'],
+  ['翻译陪同','交流','场合','沟通协助'],
+  ['陪诊','生活','医院','微信聊时间']
+ ]){
+  const {red,moments}=Book.captions({...base,kind})
+  assert.ok(red.includes(feature)&&red.includes('#大阪'+topic),kind)
+  assert.ok(moments.split('\n')[1].endsWith('～')&&moments.split('。').at(-1).includes(invitation),kind)
+  assert.match(moments,/微信/)
+  assert.doesNotMatch(moments,/#/)
+  for(const text of [red,moments]){
+   assert.ok(text.includes(kind))
+   assert.doesNotMatch(text,/专业|持证|保证|包接送|包出片|姓名|电话|证件|病历/)
+  }
+ }
+})
+test('多个服务保留完整标题，按首项选两种文案，多段与手写服务同样适用',()=>{
+ const input={city:'东京',zone:'Asia/Tokyo',name:'公开昵称',about:'喜欢慢慢走',windows:[
+  {date:'2026年12月19日 周六',start:'13:00',end:'17:00'},
+  {date:'2026年12月21日 周一',start:'10:00',end:'12:00'}
+ ]}
+ const kind='城市散步 · 购物陪同 · 拍照陪同'
+ const {red,moments}=Book.captions({...input,kind})
+ for(const text of [red,moments]){
+  assert.ok(text.includes(kind))
+  assert.match(text,/12月19日 周六  13:00 – 17:00/)
+  assert.match(text,/12月21日 周一  10:00 – 12:00/)
+  assert.doesNotMatch(text,/收藏夹|旅行照|#东京旅拍|拍照风格/)
+ }
+ assert.match(red,/#东京城市散步/)
+ assert.match(moments,/想逛哪条街/)
+ assert.doesNotMatch(moments,/公开昵称|喜欢慢慢走|#/)
+ const reversed=Book.captions({...input,kind:'购物陪同 · 城市散步'})
+ assert.match(reversed.red,/#东京逛街/)
+ assert.match(reversed.moments,/店名/)
+ assert.match(Book.captions({...input,kind:'周末 City Walk、拍照陪同'}).red,/#东京城市散步/)
+ const custom=Book.captions({...input,kind:'周末看展 · 拍照陪同'})
+ assert.match(custom.red,/#东京自由行/)
+ assert.match(custom.moments,/周末看展 · 拍照陪同/)
+ assert.doesNotMatch(custom.red+custom.moments,/旅行照|拍照风格|undefined/)
+})
 test('下一站略过碰面地点和备选，进度随手帖保留且可撤销',()=>{
  const book=fixture(),t=book.trips[0]
  assert.deepEqual(Book.routeProgress(t),{total:0,visited:0,next:-1})

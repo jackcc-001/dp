@@ -1010,8 +1010,81 @@ function recordExtension(t){
 }
 
 
+function cardChoices(key,title,more,selected){
+ const {services}=CardOptions
+ const expanded=services.slice(6).some(service=>selected.includes(service))
+ return `<div class="card-choices" data-choices="${key}">
+  <div class="row"><span>${title}</span><button type="button" class="text" aria-controls="${key}Options" aria-expanded="${expanded}" data-more="${more}">${expanded?'收起':more}</button></div>
+  <div class="card-chips" id="${key}Options" role="group" aria-label="${title}">${services.map((name,i)=>`<button type="button" aria-label="${name}" aria-pressed="${selected.includes(name)}" ${i>=6&&!expanded?'hidden':''}>${name}</button>`).join('')}</div>
+ </div>`
+}
+function wireChoices(node,key,apply){
+ const group=node.querySelector(`[data-choices="${key}"]`)
+ const more=group.querySelector('[data-more]'),buttons=group.querySelectorAll('[aria-pressed]')
+ more.onclick=()=>{
+  const expand=more.getAttribute('aria-expanded')==='false'
+  more.setAttribute('aria-expanded',String(expand))
+  more.textContent=expand?'收起':more.dataset.more
+  buttons.forEach((button,i)=>{if(i>=6)button.hidden=!expand})
+ }
+ for(const button of buttons)button.onclick=()=>apply(button.textContent)
+ return selected=>{
+  for(const button of buttons)button.setAttribute('aria-pressed',String(selected.includes(button.textContent)))
+ }
+}
+function serviceFields(kind){
+ return `<div class="service-fields">
+  ${cardChoices('kind','想提供的服务（可多选）','更多服务',CardOptions.parts(kind))}
+  <label><span class="meta">可以直接改写，配文以第一项为主</span>
+   <textarea aria-label="想提供的服务" name="kind" rows="1" maxlength="${CardOptions.limit}" placeholder="也可以自己写，如美术馆看展">${escapeText(kind)}</textarea>
+  </label></div>`
+}
+function wireServices(node,error){
+ const input=node.elements.kind
+ const refresh=wireChoices(node,'kind',service=>{
+  const next=CardOptions.toggle(input.value,service)
+  if(next.length>CardOptions.limit){
+   error.textContent='服务名称较长，精简一下再添加吧。'
+   error.scrollIntoView({block:'nearest'})
+   return
+  }
+  input.value=next
+  update()
+ })
+ function update(){
+  error.textContent=''
+  refresh(CardOptions.parts(input.value))
+  input.rows=1
+  const overflow=input.scrollHeight-input.clientHeight
+  if(overflow>0)input.rows+=Math.round(overflow/parseFloat(getComputedStyle(input).lineHeight))
+ }
+ input.oninput=update
+ update()
+}
 function profileFields({name,about}){
- return field('公开昵称','name',name,'text','maxlength="14"')+box('介绍自己和擅长的事','about',about,86)
+ return field('公开昵称','name',name,'text','maxlength="14"')+`<div class="intro-fields">
+  <div class="row"><label for="profileAbout">介绍自己和擅长的事</label>
+   <button type="button" class="text" id="undoIntro" hidden>恢复原文</button></div>
+  <textarea id="profileAbout" name="about" rows="4" maxlength="86" placeholder="写下你的陪同风格，或选下方模板">${escapeText(about)}</textarea>
+  ${cardChoices('about','点选模板，可直接修改','更多模板',CardOptions.matchedIntro(about))}
+ </div>`
+}
+function wireProfile(node,original){
+ const input=node.elements.about,undo=node.querySelector('#undoIntro')
+ const refresh=wireChoices(node,'about',service=>{
+  if(original===undefined||!CardOptions.matchedIntro(input.value).length)original=input.value
+  input.value=CardOptions.intros[service]
+  update()
+ })
+ function update(){
+  refresh(CardOptions.matchedIntro(input.value))
+  undo.hidden=original===undefined||input.value===original
+  undo.textContent=original?'恢复原文':'撤销套用'
+ }
+ undo.onclick=()=>{input.value=original;original=undefined;update()}
+ input.oninput=update
+ update()
+ return ()=>original
 }
 const availabilityEntries=()=>[...db.trips,...db.blocks].filter(row=>!isDemo(row.id))
 function availability(previous,mode='poster'){
@@ -1029,34 +1102,44 @@ function availability(previous,mode='poster'){
  let options=[]
  const periods=[['recent','未来 7 天'],['next','下周'],['custom','自选日期']]
  const offer=quote?`<label class="check reply-rate"><input type="checkbox" name="rate" ${previous?.rate===false?'':'checked'}>附上报价 · ${escapeText(quote)}</label>`:'<p class="meta">尚未设置常用报价，可以在回复里直接补充。</p>'
- const service=field('想提供的服务','kind',previous?.kind??'城市散步 · 购物陪同','text','required maxlength="20"')+
+ const service=reply?'':serviceFields(previous?.kind??'城市散步 · 购物陪同')+
  `<div class="public-info"><label class="check"><input name="include" type="checkbox" ${include?'checked':''}>在卡片和小红书配文中介绍我</label>
+ <p class="meta" id="introHint" ${include?'hidden':''}>勾选后可以套用介绍模板，也可以自己写。</p>
  <details class="optional" ${include?'':'hidden'}><summary>关于我 · ${escapeText(info.name)||'填写公开信息'}</summary>
  <div class="fields">${profileFields(info)}<p class="meta">这里只改本次内容。常用介绍可以在「我的信息」里保存。</p></div></details></div>`
  form(reply?'回复客人档期':'挑选可约时段',`
  <div class="slot-picker">
-  <strong>${escapeText(region.city)} · ${local}</strong>
-  <button type="button" id="slotPrefs" class="slot-prefs">
-   <span class="slot-hours"><strong>${time(defaults.start)} – ${time(defaults.end)}</strong><span>至少 ${durationLabel(defaults.minMinutes)}</span>${defaults.buffer?'<span>前后各留 '+defaults.buffer+' 分钟</span>':''}</span>
-   <span class="slot-hint">${icon('tune',16)}点此在「常用设置」修改接单时间</span>
-  </button>
+  <div class="row"><strong>${escapeText(region.city)} · ${local}</strong><button type="button" class="text" id="slotPrefs">${icon('tune',16)}常用设置</button></div>
+  <p class="meta">${time(defaults.start)} – ${time(defaults.end)} · 至少 ${durationLabel(defaults.minMinutes)}${defaults.buffer?' · 前后各留 '+defaults.buffer+' 分钟':''}</p>
   <div class="slot-periods" role="group" aria-label="日期范围">${periods.map(([key,title])=>`<button type="button" data-period="${key}">${title}</button>`).join('')}</div>
   <div id="slotChoices"></div>
  </div>${reply?offer:service}`,reply?'预览回复':'生成可约卡',data=>{
   const slots=selected().sort(Availability.byStart)
   const issue=Availability.check(db,availabilityEntries(),slots)
   if(issue)return issue
-  if(!reply&&!data.kind)return '请填上想提供的服务。'
-  const draft={...data,period,slots,rate:quote?!!data.rate:undefined}
+  if(!reply){
+   const services=CardOptions.parts(data.kind)
+   if(!services.length)return '请选择或填写想提供的服务。'
+   data.kind=services.join(' · ')
+   if(data.kind.length>CardOptions.limit)return '服务名称较长，精简一下再生成吧。'
+  }
+  const draft={...data,period,slots,rate:quote?!!data.rate:undefined,originalIntro:originalIntro?.()}
   if(reply)availabilityReply(draft,draft.rate?quote:'')
   else poster(draft)
  })
  const node=sheet.querySelector('form'),choices=get('#slotChoices')
  node.classList.add('slot-form')
  const error=node.querySelector('.err')
+ let originalIntro
  if(!reply){
+  wireServices(node,error)
+  originalIntro=wireProfile(node,previous?.originalIntro)
   const toggle=node.elements.include,details=node.querySelector('.public-info details')
-  toggle.onchange=()=>{details.hidden=!toggle.checked;details.open=toggle.checked}
+  toggle.onchange=()=>{
+   details.hidden=!toggle.checked
+   details.open=toggle.checked
+   get('#introHint').hidden=toggle.checked
+  }
  }
  function selected(){
   if(period==='custom')return Array.from(choices.querySelectorAll('.manual-slot'),row=>({
@@ -1095,18 +1178,20 @@ function availability(previous,mode='poster'){
    choices.innerHTML='<p class="tip">这几天没有符合设置的空档。可以换个日期，或调整常用设置。</p>'
    return
   }
-  choices.innerHTML=`<div class="row"><span class="meta" id="slotCount" aria-live="polite"></span>
+  choices.innerHTML=`<div class="row slot-toolbar"><span class="meta" id="slotCount" aria-live="polite"></span>
+   <button type="button" id="slotEditHours" class="text">${icon('edit',14)}去常用设置改时间</button>
    <button type="button" id="slotAll" class="text"></button></div>
    <div class="slot-grid">${options.map((s,i)=>{
     const checked=picked.some(p=>p.date===s.date&&p.start===s.start&&p.end===s.end)
     return `<label><input type="checkbox" value="${i}" ${checked?'checked':''}><span>${dayLabel(s.date)}<strong>${time(s.start)} – ${time(s.end)}</strong></span></label>`
    }).join('')}</div>
-   <p class="meta">只分享勾选的时段。只改这一次的时间，可点「自选日期」。</p>`
+   <p class="meta">${options.length>Availability.maxSlots?'最多选 '+Availability.maxSlots+' 个空档。':''}只改这一次的时间，可点「自选日期」。</p>`
+  get('#slotEditHours').onclick=editHours
   const all=get('#slotAll'),boxes=choices.querySelectorAll('input')
   function refresh(){
    const count=selected().length
    error.textContent=''
-   get('#slotCount').textContent='已选 '+count+' 个空档'+(boxes.length>Availability.maxSlots?' · 最多 '+Availability.maxSlots+' 个':'')
+   get('#slotCount').textContent=count?'已选 '+count+' 个空档':'选择空档'
    all.hidden=boxes.length>Availability.maxSlots&&!count
    all.textContent=count===boxes.length||boxes.length>Availability.maxSlots?'清空':'全选'
   }
@@ -1127,10 +1212,11 @@ function availability(previous,mode='poster'){
   period=button.dataset.period
   renderSlots(picked)
  }
- get('#slotPrefs').onclick=()=>{
-  const current={...Object.fromEntries(new FormData(node)),period,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined}
+ function editHours(){
+  const current={...Object.fromEntries(new FormData(node)),period,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
   defaultsEditor(()=>availability(current,mode))
  }
+ get('#slotPrefs').onclick=editHours
  renderSlots(previous?.slots||[])
 }
 const availabilityWindows=slots=>slots.map(s=>({date:s.date.slice(0,4)+'年'+dayLabel(s.date),start:time(s.start),end:time(s.end)}))
@@ -1202,22 +1288,18 @@ function poster(data){
  function draw(){
   if(!canvas.isConnected)return
   const intro=about||'告诉我你想去的地方，我们一起商量怎么走。'
+  const measure=text=>ctx.measureText(text).width
   ctx.font='40px sans-serif'
-  const lines=[]
-  const segmenter=typeof Intl.Segmenter==='function'?new Intl.Segmenter():null
-  for(const paragraph of intro.split(/\s*\n\s*/)){
-   lines.push('')
-   const parts=segmenter?Array.from(segmenter.segment(paragraph),item=>item.segment):Array.from(paragraph)
-   for(const char of parts){
-    if(ctx.measureText(lines.at(-1)+char).width>936)lines.push('')
-    lines[lines.length-1]+=char
-   }
-  }
+  const lines=intro.split(/\s*\n\s*/).flatMap(text=>CardOptions.wrap(text,936,measure))
+  ctx.font='bold 54px serif'
+  const titles=CardOptions.titleLines(data.kind,944,measure)
+  const size=Math.min(titles.length>1?64:76,Math.floor(54*944/Math.max(...titles.map(measure))))
+  const leading=size+20,extra=(titles.length-1)*leading
   // 多时段优先缩短插画，保留时间与介绍的字号。旧备份介绍特别长时延展画布。
   const n=windows.length,step=n>10?56:n>7?62:n>4?70:88
   const panel=Math.max(244,44+n*step)
-  const imageH=Math.max(196,Math.min(462,1440-474-panel-lines.length*54))
-  const top=imageH+256,profileTop=top+panel+68
+  const imageH=Math.max(196,Math.min(462,1440-474-panel-lines.length*54-extra))
+  const top=imageH+256+extra,profileTop=top+panel+68
   canvas.height=Math.max(1440,profileTop+150+lines.length*54)
   ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,canvas.height)
   if(image.naturalWidth){
@@ -1227,14 +1309,13 @@ function poster(data){
    ctx.drawImage(image,(1080-width)*.85,(imageH-height)/2,width,height)
    ctx.restore()
   }
-  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,top-168,n>1?590:936)
+  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,imageH+88,n>1?590:936)
   if(n>1){
-   ctx.textAlign='right';ctx.font='38px sans-serif';ctx.fillText(local,1006,top-168,320)
+   ctx.textAlign='right';ctx.font='38px sans-serif';ctx.fillText(local,1006,imageH+88,320)
    ctx.textAlign='left'
   }
-  ctx.font='bold 76px serif'
-  const size=Math.min(76,Math.floor(76*944/ctx.measureText(data.kind).width))
-  ctx.font='bold '+size+'px serif';ctx.fillText(data.kind,68,top-64,944)
+  ctx.font='bold '+size+'px serif'
+  titles.forEach((title,i)=>ctx.fillText(title,68,imageH+192+i*leading,944))
   ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,top,944,panel,32);ctx.fill()
   ctx.fillStyle='#143e36'
   if(n===1){
@@ -1413,8 +1494,8 @@ async function action(command){
  if(key==='parse'){parseChat();return}
  if(key==='available'){availability();return}
  if(key==='profile'){form('我的信息','<p class="tip">公开昵称会用于碰面信息。制作可约卡时可以临时改写或隐藏这份介绍。</p>'+profileFields(db.profile),'保存介绍',data=>{
-    db.profile=data;changed(data.name||data.about?'公开信息已更新':'已清空公开信息')
- });return}
+    db.profile={name:data.name,about:data.about};changed(data.name||data.about?'公开信息已更新':'已清空公开信息')
+ });wireProfile(sheet.querySelector('form'));return}
  if(key==='entry'||key==='expense'||key==='own'){expenseEditor(t,key==='entry'?t.expenses[i].own:key==='own',i);return}
  if(key==='removeExpense'){confirmAction('移除这笔记录？','收支会随之重新计算。','确认移除',()=>{t.expenses.splice(i,1);changed('明细已更新',false,'bill')});return}
  if(key==='paid'){form('记录已收款',`<p class="tip">只填普通收款的累计金额。单独登记的定金、已抵扣的定金都不用再填。</p>`+amountField('累计收款，不含定金','paid',t.paid),'保存',data=>{t.paid=Number(data.paid);changed('已收金额已更新',false,'bill')});return}

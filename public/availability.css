@@ -1,11 +1,8 @@
 .slot-form>.fields{gap:12px}
 .slot-picker .meta{display:block}
-.slot-prefs{display:grid;justify-content:stretch;gap:4px;width:100%;margin-top:8px;padding:10px 12px;text-align:left;background:#f1f7f2;border-radius:12px}
-.slot-hours,.slot-hint{display:flex;align-items:center;gap:6px;font-size:.83rem}
-.slot-hours{flex-wrap:wrap;gap:2px 10px;font-variant-numeric:tabular-nums}
-.slot-hours strong{font-size:.97rem}
-.slot-hours span{color:#536b60;font-weight:400}
-.slot-hint{color:var(--green)}
+.slot-toolbar{justify-content:flex-start;gap:4px 10px;flex-wrap:wrap}
+#slotEditHours{font-size:.8rem;gap:4px}
+#slotAll{margin-left:auto;min-width:38px}
 .slot-periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:4px;margin:12px 0 2px;background:#f0f4ef;border-radius:14px}
 .slot-periods button{border-radius:11px;color:#50685c;min-height:40px;padding:0 4px}
 .slot-periods [aria-pressed=true]{background:var(--paper);box-shadow:0 1px 5px #1d3d3618;color:var(--green);font-weight:650}
@@ -25,7 +22,22 @@
 .reply-rate input{flex-shrink:0}
 .slot-form>.pair{position:sticky;bottom:0;background:var(--paper);padding:8px 0;margin-top:6px}
 .slot-form .err{scroll-margin-bottom:70px}
+.service-fields,.intro-fields{display:grid;gap:8px;min-width:0}
+.service-fields{border-top:1px solid var(--edge);padding-top:6px}
+.card-choices .row{font-size:.9rem;font-weight:550;color:#365247}
+.card-choices .text,.intro-fields .text{font-size:.82rem}
+.intro-fields>.row{min-height:36px}
+.intro-fields .card-choices .row{font-size:.82rem;color:var(--mute);font-weight:400}
+.card-chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.card-chips button{font-size:.86rem;min-height:39px;border-radius:12px;gap:4px;border:1px solid var(--edge);color:#496257;font-weight:450}
+.card-chips [aria-pressed=true]{background:var(--sage);color:var(--green);border-color:var(--leaf);font-weight:600}
+.card-chips [aria-pressed=true]:before{content:'✓';font-size:.75rem}
+.public-info .fields,.card-chips,.intro-fields textarea{scroll-margin-bottom:76px}
+.public-info .fields{padding-top:4px}
+.service-fields label{font-weight:400}
 @media(max-width:360px){
+ .card-chips button{font-size:.8rem;gap:2px}
+ .slot-toolbar{gap:4px 6px}
  .slot-grid span{padding-inline:7px;font-size:.75rem}
  .slot-grid strong{font-size:.86rem}
  .slot-periods button{font-size:.84rem}
