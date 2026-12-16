@@ -66,13 +66,32 @@ dd{font-size:2.05rem;line-height:1.25;font-weight:630;letter-spacing:-.025em;mar
 .member-filters{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:5px;gap:4px;border-radius:16px;background:#e9efe8;margin-bottom:16px}
 .member-filters button{border-radius:11px;color:#52695e}
 .member-filters [aria-pressed=true]{background:var(--green);color:white}
-.member-list .note{margin-top:10px}
+.member-versions{margin-bottom:16px}
+.member-versions h2{flex-wrap:wrap}
+.member-versions .note,.member-list .note{margin-top:10px}
+.member-versions button{border-radius:12px;padding:8px 13px;border:1px solid var(--border);color:var(--faint);white-space:normal}
+.member-versions button[aria-pressed=true]{background:var(--mint);color:var(--green);border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}
+.member-versions [data-version=all]{border-radius:22px;font-size:.84rem}
+.version-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:12px}
+.version-grid button{flex-wrap:wrap;justify-content:flex-start;gap:4px 7px;min-height:64px;font-size:.86rem}
+.version-grid button:before{content:"";width:8px;height:8px;border-radius:50%;background:#a0ada6}
+.version-grid [data-version=current]:before{background:var(--green)}
+.version-grid [data-version=older]:before{background:var(--honey)}
+.version-grid [data-version=legacy]:before{background:#6a82a2}
+.version-grid b{margin-left:auto;font-size:1.2rem;color:var(--ink);font-weight:630}
+.version-grid [data-version=older] b{color:#91571b}
 #memberTable{margin-top:18px;font-size:.91rem;table-layout:fixed}
 #memberTable thead th{color:var(--faint);font-weight:500;font-size:.85rem}
-#memberTable th:first-child{width:28%}
+#memberTable th:first-child{width:17%}
+#memberTable th:nth-child(2){width:18%;text-align:left}
 #memberTable td,#memberTable th{padding:13px 3px}
 #memberTable tbody th{color:var(--green);font-weight:600}
 #memberTable tbody tr:last-child>*{border:0}
+.account-version{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;text-align:left}
+.account-version .tag{padding:3px 7px;font-size:.77rem}
+.account-version .older{color:#864900;background:var(--warm)}
+.account-version .legacy{color:#3c5d81;background:#edf3f8}
+.account-version .unknown{color:#52695e;background:#f0f3ef}
 #memberPaging{margin-top:16px;gap:12px;justify-content:center}
 .visitors{margin-bottom:18px}
 .visitors .between{flex-wrap:wrap;gap:8px}
@@ -160,7 +179,7 @@ dialog .note{margin-top:8px}
 .editButtons button{flex:1;min-height:46px}
 #notice{position:fixed;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);border-radius:13px;color:white;background:var(--ink);padding:12px 18px;font-size:.92rem;z-index:5;text-align:center;max-width:90%;width:max-content}
 @media(hover:hover){
- .quiet:hover,.outline:hover,#filters button[aria-pressed=false]:hover{background:#dfece3}
+ .quiet:hover,.outline:hover,#filters button[aria-pressed=false]:hover,.member-versions button[aria-pressed=false]:hover{background:#dfece3}
  .primary:hover{background:#134936}
  nav button:hover,.back:hover{color:#26785f}
 }
@@ -179,6 +198,8 @@ dialog .note{margin-top:8px}
  .charts{grid-template-columns:1.25fr 1fr}
  .period{padding:14px}
  .feature{gap:7px}
+ #memberTable{font-size:.84rem}
+ #memberTable thead th{font-size:.78rem}
 }
 @media(max-width:735px){
  .wrap{width:100%;padding-inline:15px}
@@ -191,7 +212,12 @@ dialog .note{margin-top:8px}
  nav button{flex:1;font-size:.96rem}
  .member-filters{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;margin-bottom:12px}
  .member-filters button{font-size:.85rem}
- #memberTable,#memberTable tbody{display:block}
+ .member-versions{margin-bottom:12px}
+ .member-versions [data-version=all]{padding:7px 10px}
+ .version-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .version-grid button{padding:9px 10px;min-height:48px}
+ .version-grid b{font-size:1.05rem}
+ #memberTable,#memberTable tbody{display:block;font-size:.91rem}
  #memberTable thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
  #memberTable tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;text-align:left;border-top:1px solid var(--border);padding:14px 0}
  #memberTable tbody tr:last-child{padding-bottom:0}
@@ -232,6 +258,10 @@ dialog .note{margin-top:8px}
 @media(max-width:440px){
  nav button{font-size:.9rem;gap:4px;padding-inline:2px}
  nav i[data-icon]{display:none}
+ .member-versions h2{display:grid;gap:4px}
+ .member-versions h2 i{display:none}
+ .member-versions .tag{padding:0;color:var(--green);background:none}
+ .version-grid b{width:100%;text-align:left;padding-left:15px}
  #analysis table{font-size:.77rem}
 }
 @media(max-width:365px){

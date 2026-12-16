@@ -9,5 +9,9 @@ function query(text,params) {
   if (!database) database = connect(process.env.DATABASE_URL)
   return database.query(text,params)
 }
-module.exports = createHandler({query,adminPassword:process.env.ADMIN_PASSWORD,adminPath:process.env.ADMIN_PATH})
+function getRelease() {
+  // 和静态首页共用构建标记。独立运行函数没有构建产物时仍可按包版本比较。
+  try { return require('../dist/version.json') } catch { return null }
+}
+module.exports = createHandler({query,getRelease,adminPassword:process.env.ADMIN_PASSWORD,adminPath:process.env.ADMIN_PATH})
 

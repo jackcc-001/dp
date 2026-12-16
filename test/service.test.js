@@ -18,10 +18,10 @@ test('手机手帖与运营后台联调',async t=>{
   const request=(route,...args)=>send('/api/'+route,...args)
   const full=(route,values,cookie,status=200)=>send('/api/'+route,values,cookie,status,origin,true)
   const requestAdmin=(route,...args)=>send('/'+adminPath+'/'+route,...args)
-  async function send(path,values,cookie='',status=200,from=origin,archives=false) {
+  async function send(path,values,cookie='',status=200,from=origin,archives=false,headers={}) {
     const response=await fetch(origin+path,{
       method:values?'POST':'GET',headers:{'Content-Type':'application/json',Origin:from,Cookie:cookie,
-        ...(archives?{'X-Walkbook-Cancellations':'1'}:{})},
+        ...(archives?{'X-Walkbook-Cancellations':'1'}:{}),...headers},
       body:values?JSON.stringify(values):undefined
     })
     const body=await response.json()
@@ -328,7 +328,7 @@ test('手机手帖与运营后台联调',async t=>{
     await requestAdmin('members',null,member,401)
     await request('members',null,admin,404)
     await requestAdmin('members',{},admin,404)
-    for(const search of ['status=other','status=all&status=new','page=','page=0','page=-1','page=1.5','page=1e2','page=1000001','page=1&page=2']){
+    for(const search of ['status=other','status=all&status=new','version=bad','version=current&version=older','page=','page=0','page=-1','page=1.5','page=1e2','page=1000001','page=1&page=2']){
       await requestAdmin('members?'+search,null,admin,400)
     }
     const result=await requestAdmin('members',null,admin)
@@ -338,13 +338,70 @@ test('手机手帖与运营后台联调',async t=>{
     assert.equal(result.hasMore,false)
     for(const [username,used] of [[alice.username,1],[bob.username,0]]){
       assert.deepEqual(result.items.find(row=>row.username===username),{
-        username,registeredOn:result.today,lastActive:result.today,usedWeek:used,usedMonth:used
+        username,registeredOn:result.today,lastActive:result.today,usedWeek:used,usedMonth:used,
+        clientVersion:null,versionSeenOn:result.today,versionStatus:'legacy'
       })
     }
     const filtered=await requestAdmin('members?status=used&page=1',null,admin)
     assert.equal(filtered.total,1)
     assert.deepEqual(filtered.items.map(row=>row.username),[alice.username])
     assert.doesNotMatch(JSON.stringify(result),/绝不进入|password|profile|book|salt|hash|user_id|trip|bill|revision/)
+  })
+  await t.test('按最近实际页面版本区分账号，唤醒和重复上报不改手帖、活跃或使用统计',async()=>{
+    const {version,build}=await (await fetch(origin+'/version.json')).json()
+    const headers={'X-Walkbook-Version':version,'X-Walkbook-Build':build}
+    const getList=async(filter='all')=>requestAdmin('members?version='+filter,null,admin)
+    const observe=(cookie,metadata=headers,status=200)=>send('/api/revision',null,cookie,status,origin,true,metadata)
+    const opened=(cookie,metadata=headers,status=200)=>send('/api/activity',{feature:'open'},cookie,status,origin,true,metadata)
+    const before=await full('session',null,member)
+    const original=await requestAdmin('overview',null,admin)
+    const initial=await getList()
+    assert.equal(initial.latestVersion,version)
+    assert.deepEqual(initial.versions,{all:2,current:0,older:0,legacy:2,unknown:0})
+    await opened('',headers,401)
+    assert.equal((await observe('')).account,null)
+    await opened(member)
+    const current=await getList('current')
+    assert.equal(current.total,1)
+    assert.equal(current.items[0].username,alice.username)
+    assert.equal(current.items[0].clientVersion,version)
+    assert.equal(current.items[0].versionSeenOn,current.today)
+    assert.doesNotMatch(JSON.stringify(current),new RegExp(build))
+    const lower={...headers,'X-Walkbook-Version':'3.5.2'}
+    await observe(other,lower)
+    await observe(member)
+    await opened(member)
+    let old=await getList('older')
+    assert.deepEqual(old.versions,{all:2,current:1,older:1,legacy:0,unknown:0})
+    assert.deepEqual(old.items.map(row=>row.username),[bob.username])
+    assert.equal(old.items[0].clientVersion,'3.5.2')
+    await observe(member,{...headers,'X-Walkbook-Build':'f'.repeat(20)})
+    assert.equal((await getList('older')).total,2)
+    await observe(member)
+    for(const invalid of [{'X-Walkbook-Version':version},{...headers,'X-Walkbook-Version':'3.06.3'},
+      {...headers,'X-Walkbook-Version':'99999999999.0.1'},{...headers,'X-Walkbook-Build':'not-a-build'}]){
+      await observe(member,invalid)
+      await opened(member,invalid)
+      assert.equal((await getList('current')).total,1)
+    }
+    // 同一账号从另一旧页切回，不再沿用上次最新版本或猜测具体版本。
+    await observe(member,{})
+    assert.deepEqual((await getList('legacy')).items.map(t=>t.username),[alice.username])
+    await opened(member)
+    await init(db)
+    assert.equal((await getList('current')).total,1)
+    assert.deepEqual(await full('session',null,member),before)
+    assert.deepEqual(await requestAdmin('overview',null,admin),original)
+    await db.query('UPDATE client_versions SET seen_on=$1::date - 35 WHERE user_id=(SELECT id FROM users WHERE username=$2)',[initial.today,bob.username])
+    assert.equal((await getList('unknown')).total,1)
+    await observe(member)
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM client_versions'))[0].n,1)
+    // 模拟后端先切版、旧库尚未增表，原核对与活跃接口仍可用。
+    await db.query('ALTER TABLE client_versions RENAME TO temporarily_unavailable')
+    try{
+      assert.equal((await observe(member)).revision,before.revision)
+      assert.equal((await opened(member)).ok,true)
+    }finally{await db.query('ALTER TABLE temporarily_unavailable RENAME TO client_versions')}
   })
   await t.test('访客按天去重并清除旧摘要，仅返回数量，账号活跃与留存不变',async()=>{
     const before=await requestAdmin('overview',null,admin)

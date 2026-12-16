@@ -115,6 +115,33 @@ test('新版会话、重新登录、唤醒和保存分别声明可读取取消�
  }
 })
 
+test('只在登录后原有活跃和唤醒请求中携带实际加载的版本和构建标记',async()=>{
+ const seen=[]
+ const state={
+  window:{addEventListener(){}},document:{documentElement:{dataset:{server:'1',...current}},addEventListener(){}},
+  AbortSignal,fetch:async(url,options)=>{
+   seen.push([url,new Headers(options.headers)])
+   return {ok:true,json:async()=>({})}
+  }
+ }
+ const actions=runInNewContext(readFileSync(join(__dirname,'../public/account.js'),'utf8')+
+  '\n;({api,login(){account="登录测试"}})',state)
+ for(const path of ['guest-use','feedback','session','revision'])await actions.api(path)
+ actions.login()
+ for(const path of ['book','feedback','session'])await actions.api(path)
+ for(const [,headers] of seen){
+  assert.equal(headers.has('X-Walkbook-Version'),false)
+  assert.equal(headers.has('X-Walkbook-Build'),false)
+ }
+ await actions.api('activity',{feature:'open'})
+ await actions.api('revision')
+ assert.equal(seen.length,9)
+ for(const [,headers] of seen.slice(-2)){
+  assert.equal(headers.get('X-Walkbook-Version'),current.version)
+  assert.equal(headers.get('X-Walkbook-Build'),current.build)
+ }
+})
+
 test('唤醒档期、账单、详情或已滚动页面时自动更新，只在当前标签保存浏览位置',async()=>{
  for(const page of ['plan','bills','bill','trips','walk','welcome']){
   const app=client({page})

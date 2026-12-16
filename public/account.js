@@ -16,7 +16,7 @@ const placeStorageKey='tokyo-techo-3'
 const cardProfileKey='tokyo-techo-card-profile'
 const cancelledKey='tokyo-techo-cancelled'
 const duplicateKey='tokyo-techo-cancelled-originals'
-const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日和实际使用天数。统计不含行程、地点、报价或账单明细。'
+const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日、实际使用天数和最近使用的手帖版本及记录日期。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
 
@@ -159,6 +159,14 @@ async function api(path,values){
  if(path==='feedback'&&sessionChanged)throw Error('账号已切换，请先导出未同步的手帖备份并刷新。')
  const headers=values?{'Content-Type':'application/json'}:{}
  if(['session','revision','login','register','book'].includes(path))headers['X-Walkbook-Cancellations']='1'
+ // 取当前页面实际加载的版本。沿用登录后的活跃上报和唤醒核对，不额外请求或标识设备。
+ if(account&&(path==='activity'||path==='revision')){
+  const {version,build}=document.documentElement.dataset
+  if(version&&build){
+   headers['X-Walkbook-Version']=version
+   headers['X-Walkbook-Build']=build
+  }
+ }
  const response=await fetch('/api/'+path,{method:values?'POST':'GET',credentials:'same-origin',cache:'no-store',headers,body:values?JSON.stringify(values):undefined,signal:AbortSignal.timeout(15000)}).catch(()=>{throw Error('暂时连不上服务器，请检查网络后重试。')})
  const result=await response.json().catch(()=>{throw Error('服务器暂时无法响应，请稍后再试。')})
  if(!response.ok)throw Error(result.error||'服务器暂时不可用。')

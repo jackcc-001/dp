@@ -38,6 +38,18 @@ CREATE TABLE IF NOT EXISTS activity (
   PRIMARY KEY (user_id, day, feature)
 );
 CREATE INDEX IF NOT EXISTS walkbook_activity_day ON activity(day, user_id);
+-- 每个登录账号只留最近一次页面版本。早期页面没有发送版本号，保留空值。
+CREATE TABLE IF NOT EXISTS client_versions (
+  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  seen_on date NOT NULL,
+  version text,
+  build text,
+  CHECK ((version IS NULL AND build IS NULL) OR
+    (version IS NOT NULL AND build IS NOT NULL
+     AND version ~ '^(0|[1-9][0-9]{0,4})([.](0|[1-9][0-9]{0,4})){2}$'
+     AND build ~ '^[0-9a-f]{20}$'))
+);
+CREATE INDEX IF NOT EXISTS walkbook_version_day ON client_versions(seen_on);
 -- 访客仅做当天去重，次日有新上报时清除旧摘要，日汇总单独保存。
 CREATE TABLE IF NOT EXISTS guest_seen (
   day date NOT NULL,

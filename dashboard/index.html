@@ -7,8 +7,8 @@
 <meta name="robots" content="noindex,nofollow">
 <title>带路手帖 · 运营后台</title>
 <link rel="icon" href="/leaf.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./panel.css?v=345">
-<script src="./panel.js?v=345" defer></script>
+<link rel="stylesheet" href="./panel.css?v=363">
+<script src="./panel.js?v=363" defer></script>
 </head>
 <body>
 <header>
@@ -96,14 +96,27 @@
    <button data-members="used" aria-pressed="false">近 7 天使用</button>
    <button data-members="repeat" aria-pressed="false">多日使用</button>
   </div>
+  <section class="card member-versions" id="memberVersions" aria-label="按手帖版本筛选" hidden>
+   <div class="row between">
+    <h2><i data-icon="refresh"></i>手帖版本<span class="tag" id="latestVersion"></span></h2>
+    <button data-version="all" aria-pressed="true">全部版本 <b></b></button>
+   </div>
+   <div class="version-grid">
+    <button data-version="current" aria-pressed="false">已更新 <b></b></button>
+    <button data-version="older" aria-pressed="false">待更新 <b></b></button>
+    <button data-version="legacy" aria-pressed="false">未报版本 <b></b></button>
+    <button data-version="unknown" aria-pressed="false">版本未知 <b></b></button>
+   </div>
+   <p class="note">点人数可筛选。每个账号只看最近一次记录。V3.6.2 及更早的页面不报版本号。近 35 天没有记录或无法判断时显示「版本未知」。「未报版本」和「版本未知」均不计入待更新。</p>
+  </section>
   <section class="card member-list">
    <div class="row between">
     <h2 id="memberTitle">全部注册</h2>
     <span class="tag" role="status" id="memberTotal"></span>
    </div>
    <p class="note">登录或打开手帖算活跃。实际使用按天去重，只查看档期或打开表单不计入。多日使用指近 7 天内至少用了 2 天。</p>
-   <table aria-label="账号注册与活跃明细" id="memberTable">
-    <thead><tr><th>登录用户名</th><th>注册日</th><th>最近活跃日</th><th>近 7 天实际使用</th><th>近 30 天实际使用</th></tr></thead>
+   <table aria-label="账号版本、注册与活跃明细" id="memberTable">
+    <thead><tr><th>登录用户名</th><th>最近版本</th><th>版本记录日</th><th>注册日</th><th>最近活跃日</th><th>近 7 天使用</th><th>近 30 天使用</th></tr></thead>
     <tbody id="memberRows"></tbody>
    </table>
    <p id="memberEmpty" class="empty" hidden>这个范围内还没有账号。</p>

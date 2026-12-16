@@ -23,8 +23,12 @@ test('账号明细按日本日期计算实际使用天数，筛选与翻页共�
     SET TIME ZONE 'America/New_York';
     CREATE TABLE users (id uuid PRIMARY KEY, username text NOT NULL UNIQUE, registered_on date NOT NULL);
     CREATE TABLE activity (user_id uuid, day date, feature text, PRIMARY KEY(user_id, day, feature));
+    CREATE TABLE client_versions (user_id uuid PRIMARY KEY, version text, build text, seen_on date NOT NULL);
   `)
-  assert.deepEqual(await list(),{today,status:'all',page:1,total:0,hasMore:false,items:[]})
+  const latestVersion=require('../package.json').version
+  const unknown=count=>({all:count,current:0,older:0,legacy:0,unknown:count})
+  assert.deepEqual(await list(),{today,status:'all',page:1,total:0,hasMore:false,items:[],
+    latestVersion,versionFilter:'all',versions:unknown(0)})
   async function member(username, offset, events) {
     const id = randomUUID()
     await query('INSERT INTO users VALUES ($1, $2, $3::date + $4::int)',[id,username,today,offset])
@@ -44,7 +48,8 @@ test('账号明细按日本日期计算实际使用天数，筛选与翻页共�
   assert.deepEqual(all.items.map(row=>row.username),['new','once','regular','inactive','older'])
   const byName = name => all.items.find(row=>row.username===name)
   assert.deepEqual(byName('regular'),{
-    username:'regular',registeredOn:'2025-11-23',lastActive:today,usedWeek:2,usedMonth:4
+    username:'regular',registeredOn:'2025-11-23',lastActive:today,usedWeek:2,usedMonth:4,
+    clientVersion:null,versionSeenOn:null,versionStatus:'unknown'
   })
   assert.equal(byName('new').usedMonth,0)
   assert.equal(byName('once').usedWeek,1)
@@ -65,7 +70,76 @@ test('账号明细按日本日期计算实际使用天数，筛选与翻页共�
   assert.equal(first.hasMore,true)
   assert.equal(second.hasMore,false)
   assert.deepEqual(second.items,[byName('new')])
-  assert.deepEqual(await list('new',3),{today,status:'new',page:3,total:11,hasMore:false,items:[]})
+  assert.deepEqual(await list('new',3),{today,status:'new',page:3,total:11,hasMore:false,items:[],
+    latestVersion,versionFilter:'all',versions:unknown(11)})
+})
+
+test('按账号筛选最近版本，分布按活跃范围汇总，区分已知旧版、未报版本和无记录', async t=>{
+  const db = new PGlite()
+  t.after(()=>db.close())
+  const query = async (sql, params) => (await db.query(sql, params)).rows
+  const today='2026-01-02'
+  const release={version:'3.10.12',build:'a'.repeat(20)}
+  const list=(filter='all',page=1,status='all',target=release)=>members(query,today,status,page,filter,target)
+  await db.exec(`
+    SET TIME ZONE 'America/New_York';
+    CREATE TABLE users (id uuid PRIMARY KEY, username text NOT NULL UNIQUE, registered_on date NOT NULL);
+    CREATE TABLE activity (user_id uuid, day date, feature text, PRIMARY KEY(user_id, day, feature));
+    CREATE TABLE client_versions (user_id uuid PRIMARY KEY, version text, build text, seen_on date NOT NULL);
+  `)
+  async function add(name,version,build,offset=0,activity=false) {
+    const id=randomUUID()
+    await query('INSERT INTO users VALUES ($1,$2,$3::date-50)',[id,name,today])
+    if(version!==undefined)await query('INSERT INTO client_versions VALUES ($1,$2,$3,$4::date+$5::int)',
+      [id,version,build,today,offset])
+    if(activity)await query(`INSERT INTO activity VALUES ($1,$2::date,'open'),($1,$2::date,'trip'),
+      ($1,$2::date-1,'bill')`,[id,today])
+  }
+  await add('current',release.version,release.build,0,true)
+  await add('rebuild',release.version,'b'.repeat(20),0,true)
+  await add('minor','3.9.99',release.build,-34)
+  await add('patch','3.10.9',release.build,0,true)
+  await add('legacy',null,null,0,true)
+  await add('empty')
+  await add('expired','3.9.2',release.build,-35)
+  await add('tomorrow','3.9.2',release.build,1)
+  await add('higher','3.11.0',release.build)
+  const all=await list()
+  const byName=name=>all.items.find(row=>row.username===name)
+  assert.deepEqual(all.versions,{all:9,current:1,older:3,legacy:1,unknown:4})
+  assert.equal(all.latestVersion,'3.10.12')
+  assert.equal(byName('current').versionSeenOn,today)
+  assert.equal(byName('current').usedWeek,2)
+  assert.equal(byName('minor').versionSeenOn,'2025-11-29')
+  assert.equal(byName('minor').clientVersion,'3.9.99')
+  assert.equal(byName('legacy').versionSeenOn,today)
+  assert.equal(byName('legacy').clientVersion,null)
+  for(const name of ['expired','empty','tomorrow']){
+    assert.equal(byName(name).versionSeenOn,null)
+    assert.equal(byName(name).clientVersion,null)
+  }
+  assert.equal(byName('higher').clientVersion,'3.11.0')
+  assert.doesNotMatch(JSON.stringify(all),/user_id|[a-f0-9]{20}/)
+  for(const [filter,names] of Object.entries({current:['current'],older:['minor','patch','rebuild'],
+    legacy:['legacy'],unknown:['empty','expired','higher','tomorrow']})){
+    const group=await list(filter)
+    assert.equal(group.versionFilter,filter)
+    assert.equal(group.total,names.length)
+    assert.deepEqual(group.items.map(row=>row.username),names)
+    assert.ok(group.items.every(row=>row.versionStatus===filter))
+    assert.deepEqual(group.versions,all.versions)
+  }
+  const fallback=await list('current',1,'all',{...release,build:null})
+  assert.deepEqual(fallback.items.map(row=>row.username),['current','rebuild'])
+  for(let i=0;i<10;i++)await add('added'+i,'3.9.0',release.build,0,true)
+  const a=await list('older',1,'repeat'),b=await list('older',2,'repeat')
+  assert.deepEqual(a.versions,{all:14,current:1,older:12,legacy:1,unknown:0})
+  assert.deepEqual(b.versions,a.versions)
+  assert.equal(a.total,12)
+  assert.equal(a.items.length,10)
+  assert.equal(a.hasMore,true)
+  assert.equal(b.hasMore,false)
+  assert.deepEqual(b.items.map(row=>row.username),['patch','rebuild'])
 })
 
 test('运营统计按日本自然日和账号去重', async context => {

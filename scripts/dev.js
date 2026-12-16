@@ -50,7 +50,8 @@ async function start({port=51849,adminPassword,adminPath=randomBytes(16).toStrin
     server.listen(port,'127.0.0.1',resolve)
   })
   const origin='http://127.0.0.1:'+server.address().port
-  api=createHandler({query:db.query,adminPassword,adminPath,localOrigin:origin})
+  api=createHandler({query:db.query,adminPassword,adminPath,localOrigin:origin,
+    getRelease:()=>JSON.parse(releaseFiles().get('version.json'))})
   async function close() {
     await new Promise(resolve=>server.close(resolve))
     await db.close()
