@@ -101,7 +101,7 @@ function matchingFavorites(places,{query='',category='',tag='',filter=''}){
 }
 function favoriteList(state={}){
  const options=(list,value)=>list.map(x=>`<option ${value===x?'selected':''}>${x}</option>`).join('')
- modal('我的收藏地点',`<div class="row favorite-search"><input id="favoriteSearch" type="search" aria-label="搜索收藏" placeholder="搜地点、城市、地址或备注" maxlength="80" value="${escapeText(state.query)}"><button type="button" id="newPlace" class="primary">${icon('plus',17)}收藏地点</button></div>
+ modal('我的收藏地点',`<div class="row favorite-search"><input id="favoriteSearch" type="search" aria-label="在我的收藏中搜索" placeholder="在我的收藏中搜索" maxlength="80" value="${escapeText(state.query)}"><button type="button" id="newPlace" class="primary">${icon('plus',17)}收藏地点</button></div>
  <div class="place-filters" ${db.favorites.length?'':'hidden'}>
   <select aria-label="收藏范围" id="placeFilter"><option value="">全部收藏</option><option value="pin">常用</option><option value="photo">有照片</option></select>
   <select aria-label="筛选分类" id="placeCategory"><option value="">全部分类</option>${options(Book.categories,state.category)}</select>

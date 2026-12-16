@@ -21,6 +21,10 @@
 .favorite-search button{padding-inline:12px}
 .favorite-search{gap:8px}
 .favorite-search input{min-width:0}
+@media(max-width:340px){
+ .favorite-search button{padding-inline:8px}
+ .favorite-search input{padding-inline:9px}
+}
 #placeCount:not(:empty){margin-top:12px}
 #favoriteRows{display:grid;gap:12px;margin-top:10px}
 .saved-place{border:1px solid var(--edge);border-radius:16px;padding:13px 14px 4px;background:#fff}

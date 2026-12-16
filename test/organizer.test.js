@@ -9,6 +9,12 @@ const source=file=>fs.readFileSync(path.join(__dirname,'../public',file+'.js'),'
 const organizer=source('organizer')
 const example={id:'place1',city:'东京',title:'银座三越',note:'自己用的休息地点'}
 
+test('收藏搜索框向用户和读屏软件说明搜索范围',()=>{
+ const input=organizer.match(/<input id="favoriteSearch"[^>]*>/)?.[0]
+ assert.match(input,/placeholder="在我的收藏中搜索"/)
+ assert.match(input,/aria-label="在我的收藏中搜索"/)
+})
+
 test('收藏按城市、地址、备注联合搜索，常用在前，照片和分类、标签能叠加筛选',()=>{
  const search=runInNewContext(organizer+'\n;matchingFavorites',{})
  const all=[example,{...example,id:'shop',title:'商场',details:{address:'東口 Ｂ１',pin:true,category:'购物',tags:['雨天可去','有座位'],photoId:'1'.repeat(32)}},
