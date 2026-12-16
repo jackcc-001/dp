@@ -162,6 +162,49 @@ test('从日历回复时显示当天全部空档，约满改为下个可约日�
  assert.match(choices.innerHTML,/2月3日[\s\S]*10:00 – 18:00/)
 })
 
+test('档期里的制卡、回复和两处常用设置共用起约时长，保存后返回或重开都一致',async()=>{
+ const organizer=readFileSync(require.resolve('../public/organizer.js'),'utf8')
+ let fields,submit,closed
+ const node={elements:{include:{}},classList:{add(){}},querySelector:()=>({}),querySelectorAll:()=>[]}
+ const nodes={'#sheet':{querySelector:()=>node,addEventListener:(event,fn)=>{closed=fn}},
+  '#slotChoices':{querySelectorAll:()=>[]}}
+ const state={
+  Book,Availability,CardOptions:require('../public/card-options'),db:Book.blank(),account:'测试',recordUse(){},
+  document:{querySelector:key=>nodes[key]??={}},FormData:class{constructor(){return []}},
+  capture:(name,body,label,save)=>{fields=body;submit=save}
+ }
+ const open=runInNewContext(organizer+'\n'+browserCode+`
+  form=capture
+  wireServices=wireProfile=wirePricing=wireRegion=changed=()=>{}
+  page='plan';day='2099-02-02'
+  ;action`,state)
+ function checkPicker(duration){
+  assert.ok(fields.includes('至少 '+duration))
+  assert.ok(fields.includes('注明 '+duration+'起约'))
+ }
+ async function checkBoth(minutes,duration){
+  for(const route of ['available','replyStart']){
+   await open(route)
+   checkPicker(duration)
+   nodes['#slotPrefs'].onclick()
+   assert.equal(fields.match(/name="minMinutes"[^>]*value="(\d+)"/)?.[1],String(minutes))
+   closed()
+   checkPicker(duration)
+  }
+ }
+ await checkBoth(180,'3 小时')
+ state.db=Book.read({...state.db,defaults:{...state.db.defaults,minMinutes:120}})
+ await checkBoth(120,'2 小时')
+ // 从旧手帖的回复页修改一次，卡片和回复都应读到保存后的分钟数。
+ nodes['#slotEditHours'].onclick()
+ assert.equal(submit({...state.db.region,billing:'hourly',hourlyRate:'',depositPlan:'returned',
+  start:'10:00',end:'18:00',minMinutes:'180',buffer:'0'}),undefined)
+ closed()
+ checkPicker('3 小时')
+ state.db=Book.read(JSON.parse(JSON.stringify(state.db)))
+ await checkBoth(180,'3 小时')
+})
+
 test('手选短时段时不能同时声明更长的起约时间，取消本次声明后可以继续',()=>{
  const db=Book.blank(),slot={date:'2099-02-02',start:600,end:720}
  const values={'[name=date]':slot.date,'[name=start]':'10:00','[name=end]':'12:00'}

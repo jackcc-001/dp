@@ -142,6 +142,39 @@ test('只在登录后原有活跃和唤醒请求中携带实际加载的版本�
  }
 })
 
+test('已登录手帖同日更新后主动上报新版本，切回前台时即使打开事件已去重也能核对版本',async()=>{
+ const requests=[]
+ const dataset={server:'1'}
+ const session={account:'测试',book:Book.blank(),revision:1}
+ const state={
+  Book,AbortSignal,window:{addEventListener(){},scrollTo(){}},
+  document:{documentElement:{dataset},addEventListener(){},hidden:false},
+  today:()=>'2026-12-16',localStorage:{getItem:()=>null},sheet:{close(){},replaceChildren(){}},
+  archiveState:()=>({}),startPage:()=>'plan',render(){},feedbackDraft:{},filters:{},page:'',day:'',
+  fetch:async(url,options)=>{
+   const headers=new Headers(options.headers)
+   requests.push([url,options.body&&JSON.parse(options.body).feature,
+    headers.get('X-Walkbook-Version'),headers.get('X-Walkbook-Build')])
+   return {ok:true,json:async()=>url==='/api/activity'?{ok:true}:session}
+  }
+ }
+ const ui=runInNewContext(readFileSync(join(__dirname,'../public/account.js'),'utf8')+
+  '\n;({boot,recordOpen,checkRevision})',state)
+ await ui.boot()
+ const release={version:'3.6.3',build:'b'.repeat(20)}
+ Object.assign(dataset,release)
+ await ui.boot()
+ ui.recordOpen()
+ await ui.checkRevision()
+ assert.deepEqual(requests,[
+  ['/api/session',undefined,null,null],
+  ['/api/activity','open',null,null],
+  ['/api/session',undefined,null,null],
+  ['/api/activity','open',release.version,release.build],
+  ['/api/revision',undefined,release.version,release.build]
+ ])
+})
+
 test('唤醒档期、账单、详情或已滚动页面时自动更新，只在当前标签保存浏览位置',async()=>{
  for(const page of ['plan','bills','bill','trips','walk','welcome']){
   const app=client({page})
