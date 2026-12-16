@@ -6,6 +6,7 @@ const {join}=require('node:path')
 const {runInNewContext}=require('node:vm')
 const Book=require('../public/book')
 const CardOptions=require('../public/card-options')
+const Monthly=require('../public/monthly')
 const source=['organizer','quick-bill','app'].map(name=>readFileSync(join(__dirname,'../public',name+'.js'),'utf8')).join('\n')
 
 // 用真实的按钮分发、表单提交回调和账本算法，仅替换弹窗容器及存储。
@@ -21,7 +22,7 @@ function screen(props={},currency='CNY'){
   changed=(message,top,...features)=>{ui.calls.push(features.join(','))}
   modal=(title,html)=>{Object.assign(ui,{title,html})}
   form=(title,html,label,submit,alt)=>{Object.assign(ui,{title,html,label,submit,alt})}
-  Object.assign(ui,{action,bill:()=>bill(trip()),statement:()=>asText(trip(),'statement')})
+  Object.assign(ui,{action,db,conflict,bill:()=>bill(trip()),statement:()=>asText(trip(),'statement')})
  `,{Book,CardOptions,db,ui,account:'testing',document,hosted:false,setInterval(){},HomeScreen:{renderBanner(){}},boot:async()=>{}})
 }
 
@@ -88,18 +89,82 @@ test('分别前同屏核对未定时长、待处理定金、实收和垫付，�
  const ui=screen({...Book.pricing('hourly','CNY',100),paid:55,deposit:{amount:100,plan:'applied',log:[]},
   expenses:[{label:'门票',money:40,own:false},{label:'私人花费',money:20,own:true}]})
  const before=structuredClone(ui.t)
- await ui.action('finish')
+ await ui.action('finish',before.id)
  assert.match(ui.html,/计费时长<\/dt><dd>待确认/)
  assert.match(ui.html,/代客垫付<\/dt><dd>40 元人民币/)
  assert.match(ui.html,/已收款（不含定金）<\/dt><dd>55 元人民币/)
  assert.match(ui.html,/定金待处理<\/dt><dd>100 元人民币/)
  assert.match(ui.html,/确认服务费后计算/)
  assert.match(ui.html,/核对账单/)
+ assert.match(ui.html,/data-do="finishNow" data-trip-id="booking">已道别，收好行程/)
  assert.doesNotMatch(ui.html,/5 小时|500 元|待收|待退|私人花费|20 元人民币/)
  assert.deepEqual(ui.t,before)
- await ui.action('finishNow')
+ await ui.action('finishNow',before.id)
  assert.deepEqual(ui.t,{...before,done:true})
  assert.deepEqual(ui.calls,['trip'])
+ assert.equal(ui.conflict(before.date,before.start,before.end),ui.t)
+ assert.equal(Monthly.summarize(ui.db.trips,before.date.slice(0,7)).count,1)
+})
+
+test('从分别前进入取消时先检查未处理定金，不结束或删除原单',async()=>{
+ const ui=screen({deposit:{amount:100,plan:'returned',log:[]}})
+ Book.settle(ui.t,'returned',40)
+ const before=structuredClone(ui.t)
+ await ui.action('finish',before.id)
+ assert.match(ui.html,/data-do="cancelTrip" data-trip-id="booking">[^<]*取消行程/)
+ assert.doesNotMatch(ui.html,/data-do="deleteMistake"/)
+ await ui.action('cancelTrip',before.id)
+ assert.match(ui.title,/还有定金待处理/)
+ assert.match(ui.html,/60 元人民币 待处理/)
+ assert.match(ui.html,/去处理定金/)
+ assert.equal(ui.submit,undefined)
+ assert.deepEqual(ui.t,before)
+ assert.deepEqual(ui.calls,[])
+})
+
+test('分别前转取消需先核对收款或垫付，确认后释放档期，重开保留原账和路线且不计月报',async()=>{
+ for(const paid of [0,55]){
+  const expenses=[{label:'车费',money:20,own:true}]
+  if(!paid)expenses.push({label:'门票',money:40,own:false})
+  const ui=screen({paid,stops:[{title:'站前',text:'北口'},{title:'花园',done:true}],
+   deposit:{amount:100,plan:'returned',log:[]},extras:[{minutes:30,money:60}],expenses})
+  Book.settle(ui.t,'returned',100)
+  const before=structuredClone(ui.t)
+  await ui.action('finish',before.id)
+  assert.match(ui.html,/data-do="cancelTrip" data-trip-id="booking"/)
+  await ui.action('cancelTrip',before.id)
+  assert.equal(ui.label,'取消并保留账目')
+  assert.doesNotMatch(ui.html,/deleteMistake|删除误录/)
+  assert.match(ui.html,paid?/普通收款 55 元人民币/:/垫付 40 元人民币/)
+  assert.match(ui.html,/<input type="checkbox" required>已核对以上款项/)
+  assert.deepEqual(ui.t,before)
+  assert.deepEqual(ui.calls,[])
+  assert.equal(ui.conflict(before.date,before.start,before.end),ui.t)
+  ui.submit()
+  assert.deepEqual(ui.calls,['trip'])
+  assert.equal(ui.conflict(before.date,before.start,before.end),undefined)
+  const saved=Book.read(structuredClone(ui.db))
+  assert.deepEqual(saved.trips,[{...before,done:true,cancelled:true}])
+  const report=Monthly.summarize(saved.trips,before.date.slice(0,7))
+  assert.equal(report.count,0)
+  assert.deepEqual(report.currencies,[])
+  assert.equal(report.cancelled[0].id,before.id)
+ }
+})
+
+test('误录删除只在编辑行程进入的取消页保留，两个入口都需确认且不自动改账',async()=>{
+ const ui=screen({paid:55})
+ const before=structuredClone(ui.t)
+ await ui.action('cancelTrip:edit',before.id)
+ assert.match(ui.html,/data-do="deleteMistake"/)
+ assert.match(ui.html,/已核对以上款项/)
+ assert.equal(ui.label,'取消并保留账目')
+ await ui.action('cancelTrip',before.id)
+ assert.doesNotMatch(ui.html,/data-do="deleteMistake"/)
+ assert.match(ui.html,/已核对以上款项/)
+ assert.equal(ui.label,'取消并保留账目')
+ assert.deepEqual(ui.t,before)
+ assert.deepEqual(ui.calls,[])
 })
 
 test('道别按实际计费分钟及已抵金额计算尾款，未处理定金不预扣',async()=>{

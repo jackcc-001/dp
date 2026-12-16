@@ -40,6 +40,8 @@ function icon(name,size=19){
 function btn(doWhat,label,type='plain',symbol='',more=''){
  return `<button type="button" class="${type}" data-do="${doWhat}" ${more}>${icon(symbol)}${label}</button>`
 }
+// 访客在弹窗里跨过午夜时，trip() 可能已经指向下一单。
+const activeTripButton=(t,key,label,type,symbol)=>btn(key,label,type,symbol,`data-trip-id="${t.id}"`)
 const glyph=(action,name,label)=>btn(action,'','icon',name,`aria-label="${escapeText(label)}"`)
 const min=value=>Number(value.split(':')[0])*60+Number(value.split(':')[1])
 const two=value=>String(value).padStart(2,'0')
@@ -317,7 +319,7 @@ function cancelledView(t){
  ${btn('schedule','查看当天档期','secondary wide','cal')}</section></div>`
 }
 
-function cancelTrip(t){
+function cancelTrip(t,fromEditor=false){
  if(t.done)return
  if(pending(t)){
   modal('还有定金待处理',depositNote(t)+'<p class="meta">请核对定金记录后，再取消行程。</p>')
@@ -330,8 +332,8 @@ function cancelTrip(t){
  const note=account?'在历史行程和账单里仍可查到。':'访客记录留在本机，登录并确认导入后可查。'
  form('取消这次行程？',`<p>${escapeText(t.title)} · ${dayLabel(t.date)} ${range(t)}</p>
   <p class="sub">取消后会释放档期，原行程和收支将只读保留。${note}不会自动退款或通知客人。</p>${review}
-  ${btn('deleteMistake','录错了？删除误录','text')}`,'取消并保留账目',()=>{
-   if(t.done||pending(t))return
+  ${fromEditor?activeTripButton(t,'deleteMistake','录错了？删除误录','text'):''}`,'取消并保留账目',()=>{
+   if(t!==trip()||t.done||pending(t))return '行程已变化，请重新打开核对。'
    t.cancelled=true
    t.done=true
    db.id=''
@@ -407,10 +409,10 @@ function placeTools(t,i,favorites){
 function meeting(t){
  if(needsMeeting(t))return `<section class="card meet"><div class="row"><h2>${icon('pin',21)}${time(t.start)} 碰面</h2><span class="tag amber">地点待定</span></div>
  <p class="sub">时间已留好。和客人约好地点后，再补上出口或酒店名。</p>
- <div class="pair">${btn('meeting','补碰面地点','primary','pin')}${btn('share','客人行程单','plain','copy')}</div></section>`
+ <div class="pair">${activeTripButton(t,'meeting','补碰面地点','primary','pin')}${btn('share','客人行程单','plain','copy')}</div></section>`
  const point=t.stops[0]
  const detail=point.text&&point.text!=='集合地点'?point.text:''
- return `<section class="card meet"><div class="row"><h2>${icon('pin',21)}${time(t.start)} 碰面</h2>${btn('meeting','修改','text','edit')}</div>
+ return `<section class="card meet"><div class="row"><h2>${icon('pin',21)}${time(t.start)} 碰面</h2>${activeTripButton(t,'meeting','修改','text','edit')}</div>
  <div class="fit"><h3>${escapeText(meetPlace(t))}</h3>${detail?`<p class="sub">${escapeText(detail)}</p>`:''}</div>
  ${t.look?`<p class="sub look">${escapeText(t.look)}</p>`:''}
  ${placeTools(t,0)}
@@ -440,7 +442,7 @@ function routeSection(t){
  return `<section class="card route-card"><div class="row"><h2>${icon('route',22)}${t.done?'这次的路线':'行程路线'}</h2><div class="route-actions">${btn('favorites','收藏夹','text','heart')}${t.done?btn('share','行程单','text','copy'):btn('addStop','加地点','text','plus')}</div></div>
  ${total&&!t.done?`<div class="route-count"><progress max="${total}" value="${visited}" aria-label="路线进度"></progress>已到 ${visited} / ${total} 站</div><p class="meta">点序号标记到过，再点可撤销。仅自己可见。</p>`:''}
  ${stops?`<ol class="timeline">${stops}</ol>`:`<p class="sub">${t.done?'这次只安排了碰面地点。':'还没有排路线，临时想去的地方也能加。'}</p>`}
- <div class="actionbar">${stops?btn('places','挑几个地点发给客人','text','map'):'<span></span>'}${btn(t.done?'resume':'finish',t.done?'恢复行程':'结束行程','text')}</div></section>`
+ <div class="actionbar">${stops?btn('places','挑几个地点发给客人','text','map'):'<span></span>'}${t.done?btn('resume','恢复行程','text'):activeTripButton(t,'finish','结束行程','text')}</div></section>`
 }
 function walkSummary(t){
  const {total,next}=Book.routeProgress(t)
@@ -465,18 +467,52 @@ function walk(t){
  const reuse=account&&Book.isPast(t)&&!isDemo(t.id)?btn('reuse',t.stops.slice(1).some(s=>!s.skip)?'用这条路线新建行程':'按这单的设置新建行程','secondary wide reuse-trip','copy'):''
  return `<div class="trip-cover">${hero(t)}${t.done?'':walkSummary(t)}</div>${reuse}${actions}${depositReminder(t.done?t.id:'')}<div class="layout itinerary">${t.done?endCard:meeting(t)}${errands(t)}${routeSection(t)}${privateCard(t)}</div>`
 }
-function meetingEditor(t){
+function meetingEditor(t,draft){
+ if(t.done)return
+ const waiting=needsMeeting(t)
+ const clear=waiting?'':'<button type="button" class="plain" id="clearMeeting">清空碰面信息</button>'
  form('碰面细节',
- field('碰面地点','place',needsMeeting(t)?'':meetPlace(t),'text','required maxlength="65" placeholder="车站出口或酒店名"')+
+ field('碰面地点','place',draft?.place??(waiting?'':meetPlace(t)),'text','required maxlength="65" placeholder="车站出口或酒店名"')+
  favoritePicker('meet')+
- field('具体在哪儿','detail',t.stops[0].text==='集合地点'?'':t.stops[0].text,'text','maxlength="100" placeholder="检票口名称、出口编号或附近招牌"')+
- field('怎么认出我（可选）','look',t.look,'text','maxlength="80" placeholder="衣服颜色、背包或手里拿的东西"')+
+ field('具体在哪儿','detail',draft?.detail??(t.stops[0].text==='集合地点'?'':t.stops[0].text),'text','maxlength="100" placeholder="检票口名称、出口编号或附近招牌"')+
+ field('怎么认出我（可选）','look',draft?.look??t.look,'text','maxlength="80" placeholder="衣服颜色、背包或手里拿的东西"')+
  '<div class="tip">这些内容会出现在碰面信息里，发之前可以再改。</div>','保存',data=>{
+   if(t!==trip()||t.done)return '行程已变化，请重新打开核对。'
    if(!data.place||data.place===pendingPlace)return '请填写碰面地点。'
    t.stops[0].title=data.place;t.stops[0].text=data.detail;t.look=data.look
    changed('碰面信息已更新',false,'trip')
- })
+ },clear)
  wireFavoritePicker('place','meet')
+ if(!waiting)get('#clearMeeting').onclick=()=>{
+  const draft=Object.fromEntries(new FormData(sheet.querySelector('form')))
+  confirmClearMeeting(t,draft)
+ }
+}
+function confirmClearMeeting(t,draft){
+ if(t.done||needsMeeting(t))return
+ const point=t.stops[0]
+ // 旧单没有标记名称来源。同名时由本人确认是否一起改名，保留其他自填名称。
+ const fallback=(t.region.city+'陪同').slice(0,26)
+ const same=t.title!==fallback&&[point.title,meetPlace(t)].some(name=>name.slice(0,26)===t.title)
+ const title=same?`<label class="check"><input type="checkbox" name="rename" checked><span>行程名称也从「${escapeText(t.title)}」改为「${escapeText(fallback)}」</span></label>`:''
+ form('清空碰面信息？',`<p>将清空碰面地点「${escapeText(meetPlace(t))}」和出口、穿着等信息。地点改为待定，稍后可以再补。</p>
+  <p class="sub">档期照常保留，路线、收藏和账目不变。</p>${title}`,'确认清空',data=>{
+   if(t!==trip()||t.done||needsMeeting(t))return '行程已变化，请重新打开核对。'
+   if(!account&&!storageOk)return '本机暂时无法保存，未清空碰面信息。请先备份。'
+   const previous={title:t.title,look:t.look,place:point.title,detail:point.text}
+   point.title=pendingPlace
+   point.text=''
+   t.look=''
+   if(same&&data.rename)t.title=fallback
+   changed('碰面地点已改为待定，档期已保留',false,'trip')
+   if(!account&&!storageOk){
+    t.title=previous.title;t.look=previous.look
+    point.title=previous.place;point.text=previous.detail
+    render()
+    tell('清空未保存，原碰面信息已保留。请先备份。')
+   }
+  },'<button type="button" class="plain" id="backMeeting">返回修改</button>')
+ get('#backMeeting').onclick=()=>meetingEditor(t,draft)
 }
 function meetText(t){
  if(needsMeeting(t))return meetingEditor(t)
@@ -485,7 +521,7 @@ function meetText(t){
  if(point.text&&point.text!=='集合地点')lines.push(point.text)
  if(t.look)lines.push(t.look)
  lines.push('','要是没找到，先在方便等的地方停一下，发我一张附近招牌的照片，咱们一起对位置。')
- copyPreview('碰面信息',lines.join('\n'),'<div class="pair smallpair">'+btn('meeting','补充出口或穿着','secondary','edit')+'</div>')
+ copyPreview('碰面信息',lines.join('\n'),'<div class="pair smallpair">'+activeTripButton(t,'meeting','补充出口或穿着','secondary','edit')+'</div>')
 }
 function taskEditor(t,index){
  const item=tasks(t)[index]
@@ -1051,7 +1087,7 @@ function tripEditor(t,source,fromPlace,booking){
   if(!t)filters=archiveState()
   day=update.date;page='walk'
   changed('行程已保存',true,'trip',billed?'bill':'',t?'':'trip_create',source&&placesReused(seed.route,data.route)?'reuse':'')
- },t?btn('cancelTrip','取消行程','plain'):'')
+ },t?activeTripButton(t,'cancelTrip:edit','取消行程','plain'):'')
  wireServices(sheet.querySelector('form'),sheet.querySelector('.err'),'trip')
  wireRegion()
  wirePricing(t)
@@ -1621,9 +1657,15 @@ function poster(data){
  image.onload=draw;image.onerror=draw;image.src=zone==='Asia/Tokyo'?'ginza.webp':'walk.webp'
 }
 
-async function action(command){
+async function action(command,tripId){
  const [key,arg]=command.split(':')
  const i=Number(arg),t=trip()
+ if(tripId&&(!t||t.id!==tripId||t.done)){
+  sheet.close()
+  render()
+  tell('当前行程已变化，请重新打开核对。')
+  return
+ }
  if(key==='defaults'){defaultsEditor();return}
  if(key==='monthly'){showMonthlyReport();return}
  if(key==='replyStart'){availability(undefined,'reply');return}
@@ -1727,7 +1769,8 @@ async function action(command){
    <div class="pair">${btn('return','做回程卡','secondary','train')}${btn('places','留几个地点','secondary','map')}</div>
    <div class="divider"></div><p class="sub">${count?'还有 '+count+' 件待办，结束后会继续保留。':''}结束只做标记，不会改动费用。</p>
    ${account?'':'<div class="tip calm">结束后要登录并导入访客记录才能回看。可以先把账对好，再安心收工。</div>'}
-   <div class="pair">${btn('close','返回','plain')}${btn('finishNow','已道别，收好行程','primary')}</div>`)
+   <div class="pair">${btn('close','返回','plain')}${activeTripButton(t,'finishNow','已道别，收好行程','primary')}</div>
+   ${activeTripButton(t,'cancelTrip','这次没能成行？取消行程','text wide farewell-cancel')}`)
    return
  }
  if(key==='finishNow'){
@@ -1759,7 +1802,7 @@ async function action(command){
  if(!account&&page==='plan'&&day<today()&&key==='newTrip'){signInForHistory();return}
  if(key==='newTrip'&&page!=='plan')day=today()
  if(key==='newTrip'||key==='editTrip'){tripEditor(key==='editTrip'?t:null);return}
- if(key==='cancelTrip'){cancelTrip(t);return}
+ if(key==='cancelTrip'){cancelTrip(t,arg==='edit');return}
  if(key==='deleteMistake'&&!t.done&&!pending(t)){
   confirmAction('彻底删除这条误录？','「'+t.title+'」及其费用和退款记录将一起删除，无法恢复。正常取消请返回并选择保留账目。','确认删除误录',()=>{
    db.trips=db.trips.filter(item=>item.id!==t.id)
@@ -1785,7 +1828,7 @@ async function action(command){
 }
 document.addEventListener('click',event=>{
  const button=event.target.closest('[data-do]')
- if(button&&!button.disabled)action(button.dataset.do)
+ if(button&&!button.disabled)action(button.dataset.do,button.dataset.tripId)
 })
 document.addEventListener('change',event=>{
  if(event.target.dataset.task!==undefined){
