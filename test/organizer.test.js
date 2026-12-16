@@ -15,6 +15,65 @@ test('收藏搜索框向用户和读屏软件说明搜索范围',()=>{
  assert.match(input,/aria-label="在我的收藏中搜索"/)
 })
 
+function placeImport(title=''){
+ const elements={title:{value:title,maxLength:60},city:{value:'东京'},address:{value:'',maxLength:150},
+  note:{value:'测试私人备注'}}
+ const nodes={}
+ const methods=runInNewContext(organizer+'\n;({placeImportFields,wirePlaceImport})',{
+  PlaceMaps:require('../public/place-maps')
+ })
+ const html=methods.placeImportFields()
+ methods.wirePlaceImport({elements,querySelector:id=>nodes[id]??={value:''}})
+ return {html,...elements,link:nodes['#placeGoogle'],hint:nodes['#placePasteHint'],replace:nodes['#placeReplace'],
+  paste(text,inputType='insertFromPaste'){
+   const input=nodes['#placePaste']
+   input.value=text
+   input.oninput({inputType,data:text})
+  }}
+}
+
+test('新增收藏只在点地图时带入名称和城市，粘贴后可手改，不带原文和私人备注',()=>{
+ const ui=placeImport()
+ assert.match(ui.html,/target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"/)
+ assert.doesNotMatch(ui.html,/name=|<iframe|<script/)
+ assert.equal(new URL(ui.link.href).searchParams.get('query'),'东京')
+ const address='〒111-0032 東京都台東区浅草２丁目３−１'
+ ui.paste('浅草寺\n'+address+'\nhttps://maps.app.goo.gl/test')
+ assert.equal(ui.title.value,'浅草寺')
+ assert.equal(ui.address.value,address)
+ assert.ok(ui.replace.hidden)
+ assert.equal(ui.link.href,require('../public/place-maps').link('google','东京 浅草寺'))
+ ui.title.value='测试 & 餐馆'
+ ui.title.oninput()
+ ui.city.value='大阪'
+ ui.city.oninput()
+ assert.equal(new URL(ui.link.href).searchParams.get('query'),'大阪 测试 & 餐馆')
+ assert.equal(ui.note.value,'测试私人备注')
+})
+
+test('短链接和过长文字不影响手填，冲突先确认，单独粘贴地址不改名称',()=>{
+ const ui=placeImport('先写的名称')
+ ui.paste('https://maps.app.goo.gl/example?g_st=test')
+ assert.match(ui.hint.textContent,/链接.*文字/)
+ ui.paste('很长的名称'.repeat(15)+'\n地址：路口')
+ assert.match(ui.hint.textContent,/60 字/)
+ ui.paste('测试店\n地址：'+'长'.repeat(151))
+ assert.match(ui.hint.textContent,/150 字/)
+ assert.equal(ui.title.value,'先写的名称')
+ assert.equal(ui.address.value,'')
+ ui.paste('東京都中央区銀座４丁目１−２')
+ assert.equal(ui.title.value,'先写的名称')
+ assert.equal(ui.address.value,'東京都中央区銀座４丁目１−２')
+ ui.paste('名称：另一个店\n地址：南口')
+ assert.equal(ui.replace.hidden,false)
+ assert.equal(ui.title.value,'先写的名称')
+ assert.equal(ui.address.value,'東京都中央区銀座４丁目１−２')
+ ui.replace.onclick()
+ assert.equal(ui.title.value,'另一个店')
+ assert.equal(ui.address.value,'南口')
+ assert.ok(ui.replace.hidden)
+})
+
 test('收藏按城市、地址、备注联合搜索，常用在前，照片和分类、标签能叠加筛选',()=>{
  const search=runInNewContext(organizer+'\n;matchingFavorites',{})
  const all=[example,{...example,id:'shop',title:'商场',details:{address:'東口 Ｂ１',pin:true,category:'购物',tags:['雨天可去','有座位'],photoId:'1'.repeat(32)}},

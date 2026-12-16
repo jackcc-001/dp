@@ -5,7 +5,7 @@ const {runInNewContext}=require('node:vm')
 const {readFileSync}=require('node:fs')
 const {join}=require('node:path')
 const Book=require('../public/book')
-const {preferred,searchText,link,draftRegion}=require('../public/place-maps')
+const {preferred,searchText,link,draftRegion,parsePlaceText}=require('../public/place-maps')
 
 test('按地点城市排列首选地图，手填过城市时优先于旧城市的时区',()=>{
  for(const place of Book.places)assert.equal(preferred(place),place.map)
@@ -42,6 +42,39 @@ test('只用城市和地址或地点名，不重复城市，不附加其他资�
  assert.equal(searchText({...point,address:'示例地址'}),'东京 示例地址')
  assert.equal(searchText({city:'上海市',title:'上海示例地点'}),'上海示例地点')
  assert.equal(searchText({title:' 地点 '}),'地点')
+})
+
+test('粘贴店名和地址可按行、制表符或中点拆分，保留日文、全角数字和楼层',()=>{
+ const title='テスト喫茶 銀座店'
+ for(const address of ['日本、〒１０４－００６１ 東京都中央区銀座４丁目１−２ ２Ｆ','上海市黄浦区示例路 16 号',
+  '4 Chome-1-2 Ginza, Chuo City, Tokyo 104-0061, Japan','123 Example St, London']){
+  for(const divider of ['\r\n','\t',' · ']){
+   assert.deepEqual(parsePlaceText(title+divider+address+'\nhttps://maps.app.goo.gl/test'),{title,address})
+  }
+  assert.deepEqual(parsePlaceText(address),{title:'',address})
+ }
+ assert.deepEqual(parsePlaceText('〒104-0061\n東京都中央区銀座４丁目１−２'),{title:'',address:'〒104-0061 東京都中央区銀座４丁目１−２'})
+ const tokyo='日本、〒111-0032 東京都台東区浅草２丁目３−１'
+ const ginza='4 Chome-6-16 Ginza, Chuo City, Tokyo 104-8212, Japan'
+ assert.deepEqual(parsePlaceText('浅草寺\n'+tokyo),{title:'浅草寺',address:tokyo})
+ assert.deepEqual(parsePlaceText('浅草寺, '+tokyo),{title:'浅草寺',address:tokyo})
+ assert.deepEqual(parsePlaceText('Japan, 〒100-0005 東京都千代田区丸の内'),{title:'',address:'Japan, 〒100-0005 東京都千代田区丸の内'})
+ assert.deepEqual(parsePlaceText('東京駅\n丸の内北口'),{title:'東京駅',address:'丸の内北口'})
+ assert.deepEqual(parsePlaceText('梅田店\n大阪市北区梅田１番'),{title:'梅田店',address:'大阪市北区梅田１番'})
+ assert.deepEqual(parsePlaceText('銀座三越 · '+ginza),{title:'銀座三越',address:ginza})
+ assert.deepEqual(parsePlaceText('例·咖啡·'+tokyo),{title:'例·咖啡',address:tokyo})
+})
+
+test('粘贴时优先用明确标注的店名和地址，不把链接、评分、营业时间或普通说明当作地址',()=>{
+ for(const text of ['名称：测试店\n地址：一楼北侧','所在地: 一楼北侧\n店舗名: 测试店','Name: 测试店\tAddress: 一楼北侧']){
+  assert.deepEqual(parsePlaceText(text),{title:'测试店',address:'一楼北侧'})
+ }
+ assert.deepEqual(parsePlaceText('测试店\n4.7 ★ (28)\n营业时间 10:30–21:00\n推荐雨天来\nhttps://maps.app.goo.gl/abc'),{title:'测试店',address:''})
+ const link='https://maps.app.goo.gl/abc?g_st=example'
+ for(const text of ['',link,'在 Google 地图上查看此地点：'+link,'Open in Google Maps\n'+link,'我想与你分享这个地点\n'+link,
+  'Google Maps\nhttps://www.google.com/maps/place/abc','地图链接：'+link,'地址：'+link,'maps.app.goo.gl/abc','4.7 (28)\n営業時間 11:00–19:00']){
+  assert.deepEqual(parsePlaceText(text),{title:'',address:''})
+ }
 })
 
 test('地图搜索词作为独立参数编码，只允许预设地图目的地',()=>{

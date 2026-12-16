@@ -203,15 +203,77 @@ function addFavoriteStop(place,back){
   get('#placeTrip').onclick=()=>tripEditor(null,null,place)
  }
 }
+// 只使用用户主动贴入的文字。搜索链接只带城市和地点名，粘贴原文不进表单数据。
+function placeImportFields(){
+ return `<section class="place-import">
+  <div class="row"><label for="placePaste">粘贴填入</label>
+   <a id="placeGoogle" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">Google 地图搜索 <span aria-hidden="true">↗</span></a></div>
+  <textarea id="placePaste" rows="2" autocomplete="off" aria-describedby="placePasteHint" placeholder="第一行粘贴地点名称&#10;第二行粘贴地址"></textarea>
+  <p id="placePasteHint" class="meta" role="status"></p>
+  <button id="placeReplace" type="button" class="secondary wide" hidden></button>
+ </section>`
+}
+function wirePlaceImport(node){
+ const {title,city,address}=node.elements
+ const input=node.querySelector('#placePaste'),link=node.querySelector('#placeGoogle')
+ const hint=node.querySelector('#placePasteHint'),replace=node.querySelector('#placeReplace')
+ function updateLink(){
+  const query=PlaceMaps.searchText({city:city.value,title:title.value})
+  link.href=PlaceMaps.link('google',query)||'https://www.google.com/maps/'
+ }
+ const fields={title,address},labels={title:'名称',address:'地址'}
+ function fill(overwrite){
+  replace.hidden=true
+  const text=input.value.trim()
+  if(!text){hint.textContent='';return}
+  if(text.length>2000){hint.textContent='内容太长了，请只保留地点名称和地址。';return}
+  const place=PlaceMaps.parsePlaceText(text)
+  const keys=Object.keys(fields).filter(key=>place[key])
+  if(!keys.length){
+   hint.textContent=/https?:\/\/|goo\.gl|g\.co\//i.test(text)?'无法从链接读取地点。请粘贴名称和地址文字，或在下方手填。':'没识别出地点，请分两行粘贴名称和地址，或在下方手填。'
+   return
+  }
+  const long=keys.find(key=>place[key].length>fields[key].maxLength)
+  if(long){
+   hint.textContent=labels[long]+'超过 '+fields[long].maxLength+' 字，请精简后再填入。'
+   return
+  }
+  const conflicts=keys.filter(key=>fields[key].value.trim()&&fields[key].value.trim()!==place[key])
+  if(conflicts.length&&!overwrite){
+   hint.textContent='和已填内容不同，核对后再替换。'
+   replace.textContent='使用粘贴的'+keys.map(key=>labels[key]).join('和')
+   replace.onclick=()=>fill(true)
+   replace.hidden=false
+   return
+  }
+  for(const key of keys)fields[key].value=place[key]
+  updateLink()
+  hint.textContent=keys.length===2?'已填入名称和地址，请核对城市后保存。':
+   place.address?'已填入地址，请核对地点名称和城市。':'已填入名称，地址可以在下方补充。'
+ }
+ input.oninput=event=>{
+  // 粘贴时直接识别。手动修正原文时等用户写完，避免只填入第一个字。
+  if(input.value.trim()&&(event.isComposing||event.inputType?.startsWith('delete')||
+     event.inputType==='insertLineBreak'||event.inputType==='insertText'&&event.data?.length===1)){
+   hint.textContent=''
+   replace.textContent='识别并填入'
+   replace.onclick=()=>fill(false)
+   replace.hidden=false
+  }else fill(false)
+ }
+ title.oninput=city.oninput=updateLink
+ updateLink()
+}
 function favoriteEditor(item,state={},seed={}){
  const {category,address,tags=[],pin,photoId}=item?.details||{}
  const back=()=>state?favoriteList(state):sheet.close()
  const presets=Book.categories.map(label=>[label,label])
  form(item?'编辑收藏':'收藏地点',
+  (item?'':placeImportFields())+
   field('地点名称','title',item?.title||seed.title||'','text','required maxlength="60" placeholder="例如 银座三越"')+
   `<div class="two">${field('城市','city',item?.city||seed.city||db.region.city,'text','required maxlength="32"')}${selectField('分类','category',[['','未分类'],...presets],category)}</div>`+
-  FavoritePhotos.fields()+
   field('地址或入口（可选）','address',address,'text','maxlength="150" placeholder="可粘贴日文地址，用于地图搜索"')+
+  FavoritePhotos.fields()+
   `<div><span class="meta">适合什么场合？可多选</span><div class="place-pills">${Book.placeTags.map(tag=>`<label><input type="checkbox" value="${tag}" ${tags.includes(tag)?'checked':''}><span>${tag}</span></label>`).join('')}</div></div>`+
   box('私人备注（可选）','note',item?.note||'').replace('rows="3"','rows="2" placeholder="例如 周二休息，二楼有座，午饭前去人少"')+
   `<label class="check"><input type="checkbox" name="pin" ${pin?'checked':''}>设为常用，选地点时排在前面</label>`+
@@ -230,6 +292,7 @@ function favoriteEditor(item,state={},seed={}){
   },'<button type="button" id="placeBack" class="plain">返回</button>')
  const node=sheet.querySelector('form'),savePicture=FavoritePhotos.attach(node,photoId)
  node.classList.add('place-form')
+ if(!item)wirePlaceImport(node)
  get('#placeBack').onclick=back
  if(item)get('#deletePlace').onclick=()=>removeFavorite(item,state)
  async function commit(place,details){

@@ -44,6 +44,46 @@ const PlaceMaps=(book=>{
   const name=compact(city).replace(/市$/,'')
   return !name||compact(place).includes(name)?place:[city.trim(),place].filter(Boolean).join(' ')
  }
+ // 只解析本人粘贴的文字。链接不展开，识别时统一全角数字，填回时保留原字形。
+ function parsePlaceText(raw){
+  let title='',address='',postal=''
+  const text=String(raw??'').replace(/(?:https?:\/\/|www\.|maps\.app\.goo\.gl\/|goo\.gl\/maps\/|g\.co\/)\S*/gi,'')
+  const addressLabel=/^(?:地址|住所|所在地|Address)\s*[:：]\s*(.*)$/i
+  const japanese=/〒\s*\d|東京都.+[区市町村]|(?:北海道|[府県]).+[市区郡町村]|市.+区.+\d|\d(?:丁目|番地|番\d)|\d[-−]\d+[-−]\d|\d{3}-\d{4}\b/
+  const street=/[省市区县縣].+[街路巷道弄]|[街路巷道弄]\s*\d+号|^\d+\s+.*\b(?:street|st|road|rd|ave|avenue|blvd|lane|ln|drive|dr|way|chome)\b/i
+  const invite=/Google\s*(?:Maps|地图|地圖|マップ)|(?:分享|共享|查看).{0,18}(?:位置|地点|地點|定位)|^(?:地[图圖])?(?:链接|連結|リンク|link)\s*[:：]?$|(?:share|see)\b.{0,30}\b(?:location|place|map)\b/i
+  const noise=/^(?:[★⭐]|[0-5]\.\d(?:\D|$)|评分|评价|營業|营业|営業|休息中|Closed\b|Open\b|Hours\b|电话|電話|Tel\b|\+?[\d ()-]{9,}$)|\d{1,2}:\d{2}/i
+  // 中点也可能是店名的一部分，仅在后面有地址或评分等信息时拆开。
+  const parts=text.split(/[\r\n\t]+/).flatMap(row=>{
+   const segments=row.split('·')
+   const pos=segments.findIndex((part,i)=>{
+    const s=part.trim().normalize('NFKC')
+    return i&&(addressLabel.test(s)||japanese.test(s)||street.test(s)||noise.test(s)||invite.test(s))
+   })
+   return pos>0?[segments.slice(0,pos).join('·'),...segments.slice(pos)]:[row]
+  })
+  for(const line of parts.map(s=>s.trim()).filter(Boolean)){
+   if(invite.test(line))continue
+   const name=line.match(/^(?:地点名称|名称|店名|店舗名|名前|Name)\s*[:：]\s*(.*)$/i)
+   const location=line.match(addressLabel)
+   if(name){title=name[1]||title;continue}
+   if(location){address=location[1]||address;continue}
+   const s=line.normalize('NFKC')
+   if(noise.test(s))continue
+   // 「店名, 日本、〒…」中保留地址里的逗号，单独的「Japan, 〒…」仍是地址。
+   const pair=line.match(/^(.+?)[,，、]\s*((?:(?:日本|Japan)[,，、\s]+)?〒\s*[0-9０-９].*)$/i)
+   if(pair&&!title&&!address&&!/^(?:日本|Japan)$/i.test(pair[1].trim())){
+    title=pair[1].trim()
+    address=pair[2]
+    continue
+   }
+   if(/^(?:日本[、, ]*)?〒?\s*\d{3}[-−]\d{4}$/.test(s)){postal=line;continue}
+   if(japanese.test(s)||street.test(s)||(title&&/(?:[東东南西北正出入]|改札|[A-Z]?\d+号?)口$/.test(s))){
+    if(!address)address=[postal,line].filter(Boolean).join(' ')
+   }else if(!address&&!title)title=line
+  }
+  return {title,address:address||postal}
+ }
  function link(key,query){
   const text=query.trim()
   if(!text)return ''
@@ -94,6 +134,6 @@ const PlaceMaps=(book=>{
   button.onclick=()=>copy(input,status)
   if(back)get('#mapBack').onclick=()=>back()
  }
- return {show,preferred,searchText,link,draftRegion}
+ return {show,preferred,searchText,link,draftRegion,parsePlaceText}
 })(typeof module!=='undefined'?require('./book'):Book)
 if(typeof module!=='undefined')module.exports=PlaceMaps
