@@ -9,6 +9,7 @@ if(channel)channel.onmessage=()=>{
  else warnRemote('账号已切换，请先保存草稿或导出本页备份再刷新。')
 }
 let account='',revision=0,syncError='',dirty=false,saving=false
+let completeBook=false,savingTask,ledgerPanel
 let savedMessage='',remoteWarning='',checkingRevision=false
 let storageOk=true,guestError=false,guestConflict=false,guestSnapshot=null,db
 const storageKey='tokyo-techo-2',legacyStorageKey='tokyo-techo-1'
@@ -16,6 +17,11 @@ const placeStorageKey='tokyo-techo-3'
 const cardProfileKey='tokyo-techo-card-profile'
 const cancelledKey='tokyo-techo-cancelled'
 const duplicateKey='tokyo-techo-cancelled-originals'
+// V3.6 不能读取有定金余额的归档，也要求同号副本在对应的归档里有原单。
+// 两类数据各用一组键，旧页只能看到、写回它认识的那一组。
+const guestKeys={offer:cardProfileKey,originals:duplicateKey,cancelled:cancelledKey,
+ depositOriginals:'tokyo-techo-cancel-deposit-originals',deposits:'tokyo-techo-cancel-deposits'}
+const guestFields=['raw',...Object.keys(guestKeys)]
 const statisticsNotice='登录后按日本日期统计活跃、查看档期、打开表单和使用功能的情况。管理员可查看完整用户名、注册日、最近活跃日、实际使用天数和最近使用的手帖版本及记录日期。统计不含行程、地点、报价或账单明细。'
 const pendingFeatures=new Set()
 let recordedFeatures=new Set()
@@ -80,46 +86,65 @@ function guestRaw(legacy=false){
 // 可约卡的服务与展示偏好只跟随当前访客手帖。旧页面继续读写原键，
 // 不覆盖它不认识的字段，也不必复制一份引用同一批本机照片的手帖。
 function guestState(legacy=false){
- return {legacy,raw:guestRaw(legacy),offer:legacy?null:localStorage.getItem(cardProfileKey),
-  cancelled:localStorage.getItem(cancelledKey),originals:legacy?null:localStorage.getItem(duplicateKey)}
+ const snapshot={legacy,raw:guestRaw(legacy)}
+ for(const [field,slot] of Object.entries(guestKeys)){
+  snapshot[field]=!legacy||field==='cancelled'||field==='deposits'?localStorage.getItem(slot):null
+ }
+ return snapshot
 }
 function guestUnchanged(snapshot=guestSnapshot){
  const current=guestState(snapshot.legacy)
- return ['raw','offer','cancelled','originals'].every(key=>current[key]===snapshot[key])
+ return guestFields.every(key=>current[key]===snapshot[key])
+}
+function guestArchive(raw,originals,withDeposit){
+ if(originals!==null&&raw===null)throw Error('缺少取消记录')
+ const rows=raw===null?[]:JSON.parse(raw)
+ if(!Array.isArray(rows)||rows.some(t=>t.cancelled!==true||t.done!==true||(t.cancelDeposit!==undefined)!==withDeposit))throw Error('取消记录不完整')
+ const ids=new Set(rows.map(t=>t.id))
+ const copies=originals===null?[]:JSON.parse(originals)
+ if(ids.size!==rows.length||!Array.isArray(copies)||copies.some(t=>!ids.has(t.id)))throw Error('旧记录不完整')
+ return {rows,ids,copies}
 }
 function guestData(snapshot){
- const {raw,offer,cancelled,originals}=snapshot
- const data=raw===null?initial():JSON.parse(raw)
- if(offer!==null)data.profile.offer=JSON.parse(offer)
- if(originals!==null&&cancelled===null)throw Error('缺少取消记录')
- if(cancelled!==null){
-  const archived=JSON.parse(cancelled)
-  if(!Array.isArray(archived)||archived.some(t=>t.cancelled!==true||t.done!==true))throw Error('取消记录不完整')
-  // 旧页重新导入取消前的备份或归档中断时，同号原件不能再写回旧页会读取的行程列表。
-  const ids=new Set(archived.map(t=>t.id))
-  const conflicts=data.trips.filter(t=>ids.has(t.id))
-  data.trips=data.trips.filter(t=>!ids.has(t.id))
-  if(snapshot.legacy){
-   // 从更早的只读副本补单时只跳过冲突，不夹带当前手帖的历史记录。
-   Book.read({...Book.blank(),trips:archived})
-   snapshot.skipped=conflicts.length
-   return data
-  }
-  data.trips.push(...archived)
-  const copies=originals===null?[]:JSON.parse(originals)
-  if(!Array.isArray(copies)||copies.some(t=>!ids.has(t.id)))throw Error('旧记录不完整')
-  // 多次从旧页带回同一编号时，保留每份不同的原始账目。
-  const seen=new Set(copies.map(t=>JSON.stringify(t)))
-  for(const t of conflicts)if(!seen.has(JSON.stringify(t)))copies.push(t)
-  snapshot.duplicates=copies
+ const data=snapshot.raw===null?initial():JSON.parse(snapshot.raw)
+ if(snapshot.offer!==null)data.profile.offer=JSON.parse(snapshot.offer)
+ const old=guestArchive(snapshot.cancelled,snapshot.originals,false)
+ const deposits=guestArchive(snapshot.deposits,snapshot.depositOriginals,true)
+ // 旧页可能再次导入取消前的副本，甚至再次取消。优先保留带定金决定的新归档，
+ // 旧归档保留在原键，同号原件只在本人登录后提供核对。
+ const conflicts=data.trips.filter(t=>old.ids.has(t.id)||deposits.ids.has(t.id))
+ data.trips=data.trips.filter(t=>!old.ids.has(t.id)&&!deposits.ids.has(t.id))
+ if(snapshot.legacy){
+  for(const layer of [old,deposits])if(layer.rows.length)Book.read({...Book.blank(),trips:layer.rows})
+  snapshot.skipped=conflicts.length
+  return data
  }
+ data.trips.push(...old.rows.filter(t=>!deposits.ids.has(t.id)),...deposits.rows)
+ const seen=new Set([...old.copies,...deposits.copies].map(t=>JSON.stringify(t)))
+ for(const t of conflicts){
+  const text=JSON.stringify(t)
+  if(!seen.has(text)){
+   const layer=deposits.ids.has(t.id)?deposits:old
+   layer.copies.push(t)
+   seen.add(text)
+  }
+ }
+ snapshot.duplicates=old.copies
+ snapshot.depositDuplicates=deposits.copies
+ snapshot.shadowed=old.rows.filter(t=>deposits.ids.has(t.id))
  return data
 }
 function writeGuest(){
  const {offer,...profile}=db.profile
- const trips=db.trips.filter(t=>!t.cancelled),archived=db.trips.filter(t=>t.cancelled)
- const {duplicates=[]}=guestSnapshot
- const next={duplicates,originals:duplicates.length?JSON.stringify(duplicates):null,
+ const trips=db.trips.filter(t=>!t.cancelled),deposits=db.trips.filter(t=>t.cancelled&&t.cancelDeposit)
+ // 原有普通取消单只读，保留旧键中的顺序和金额，仅追加新取消单。
+ const archived=guestSnapshot.cancelled===null?[]:JSON.parse(guestSnapshot.cancelled)
+ const saved=new Set(archived.map(t=>t.id))
+ for(const t of db.trips)if(t.cancelled&&!t.cancelDeposit&&!saved.has(t.id))archived.push(t)
+ const {duplicates=[],depositDuplicates=[]}=guestSnapshot
+ const next={duplicates,depositDuplicates,originals:duplicates.length?JSON.stringify(duplicates):null,
+  depositOriginals:depositDuplicates.length?JSON.stringify(depositDuplicates):null,
+  deposits:deposits.length?JSON.stringify(deposits):null,
   raw:JSON.stringify({...db,profile,trips}),offer:offer?JSON.stringify(offer):null,
   cancelled:archived.length?JSON.stringify(archived):null}
  const hasDetails=localStorage.getItem(placeStorageKey)!==null||db.favorites.some(item=>item.details)
@@ -127,7 +152,7 @@ function writeGuest(){
  const write=(key,value)=>value===null?localStorage.removeItem(key):localStorage.setItem(key,value)
  const written=[]
  try{
-  for(const [field,slot] of [['offer',cardProfileKey],['originals',duplicateKey],['cancelled',cancelledKey]]){
+  for(const [field,slot] of Object.entries(guestKeys)){
    if(next[field]===guestSnapshot[field])continue
    write(slot,next[field])
    written.push([slot,guestSnapshot[field]])
@@ -158,7 +183,10 @@ function guestWarning(){
 async function api(path,values){
  if(path==='feedback'&&sessionChanged)throw Error('账号已切换，请先导出未同步的手帖备份并刷新。')
  const headers=values?{'Content-Type':'application/json'}:{}
- if(['session','revision','login','register','book'].includes(path))headers['X-Walkbook-Cancellations']='1'
+ if(['session','revision','login','register','book'].includes(path)){
+  headers['X-Walkbook-Cancellations']='1'
+  headers['X-Walkbook-Cancel-Deposits']='1'
+ }
  // 取当前页面实际加载的版本。沿用登录后的活跃上报和唤醒核对，不额外请求或标识设备。
  if(account&&(path==='activity'||path==='revision')){
   const {version,build}=document.documentElement.dataset
@@ -172,8 +200,14 @@ async function api(path,values){
  if(!response.ok)throw Error(result.error||'服务器暂时不可用。')
  return result
 }
+// 旧页的精简副本有额外的版本区间。只在比较新旧时去掉偏移，保存仍使用原版本号。
+const revisionRange=2**31
+function completeView(result){
+ return result?.complete===true&&Number.isSafeInteger(result.revision)&&result.revision>=0&&result.revision<revisionRange
+}
 function useSession(session,view){
  sessionChanged=false
+ completeBook=completeView(session)
  pendingFeatures.clear()
  recordedFeatures=new Set()
  feedbackDraft={category:'idea',message:''}
@@ -245,8 +279,12 @@ function save(...features){
  dirty=true
  flush()
 }
-async function flush(){
- if(!account||saving||!dirty)return
+function flush(){
+ if(saving)return savingTask
+ if(!account||!dirty)return
+ return savingTask=pushChanges()
+}
+async function pushChanges(){
  saving=true
  syncError=''
  status()
@@ -309,7 +347,12 @@ function refreshBook(fresh,month=''){
  if(page==='welcome'||page==='walk'&&!selected)page=startPage()
  else if(page==='bill'&&!selected)page='bills'
  render()
- if(month)Monthly.open(month)
+ if(month)Monthly.open(month,false,completeBook?'':'尚未确认手帖完整，金额可能不完整。')
+}
+function readGuestChanges(){
+ const snapshot=guestState()
+ if(guestFields.some(key=>key!=='offer'&&snapshot[key]===null&&guestSnapshot[key]!=null))throw Error('本机记录缺失')
+ return {snapshot,fresh:Book.read(guestData(snapshot))}
 }
 function refreshGuest(){
  // 不用 guestBook 的空白回退。只有主记录和取消归档都能验证时才替换当前手帖。
@@ -317,20 +360,18 @@ function refreshGuest(){
   if(!guestSnapshot)return
   if(guestUnchanged())return warnRemote('')
   if(editingBook())return warnRemote('另一页更新了访客手帖。请先保留编辑，再核对档期。')
-  const snapshot=guestState()
-  if(['raw','cancelled','originals'].some(key=>snapshot[key]===null&&guestSnapshot[key]!=null))throw Error()
-  const fresh=Book.read(guestData(snapshot))
+  const {snapshot,fresh}=readGuestChanges()
   guestSnapshot=snapshot
   refreshBook(fresh)
   tell('已同步本机其他页面的修改')
  }catch{warnRemote('暂时无法核对本机记录。请先导出本页备份，再检查档期。')}
 }
 async function checkRevision(restored=false){
- if(!db||checkingRevision||document.hidden||dirty||saving||syncError||sessionChanged||!account&&!storageOk)return
+ if(!db||checkingRevision||checkingLedger()||document.hidden||dirty||saving||syncError||sessionChanged||!account&&!storageOk)return
  if(!account)refreshGuest()
  if(!hosted||!account&&!restored)return
  const prior=db,version=revision,snapshot=guestSnapshot
- const stale=()=>document.hidden||dirty||saving||syncError||sessionChanged||db!==prior||revision!==version||guestSnapshot!==snapshot
+ const stale=()=>document.hidden||checkingLedger()||dirty||saving||syncError||sessionChanged||db!==prior||revision!==version||guestSnapshot!==snapshot
  const report=()=>typeof Monthly==='undefined'?'':Monthly.activeMonth?.()||''
  const warn=()=>warnRemote('其他设备更新了手帖。本页编辑已保留，请先核对档期和月报。')
  checkingRevision=true
@@ -339,7 +380,11 @@ async function checkRevision(restored=false){
   if(stale())return
   if((latest.account||'')===account){
    if(!account)return
-   if(latest.revision===revision)return warnRemote('')
+   if(completeBook&&!completeView(latest))return warnRemote('未能确认手帖完整，已保留本页。请更新后核对。')
+   if(latest.revision===revision&&(completeBook||!completeView(latest))){
+    if(report()&&completeBook)Monthly.verified()
+    return warnRemote('')
+   }
   }
   if(latest.account===account&&editingBook(report()))return warn()
   const session=restored?latest:await api('session')
@@ -349,11 +394,14 @@ async function checkRevision(restored=false){
    sessionChanged=true
    return warnRemote('登录状态已变化，请先保留草稿再重新加载。')
   }
-  if(!account||!Number.isSafeInteger(session.revision)||session.revision<=revision)return
+  if(!account||!Number.isSafeInteger(session.revision))return
+  if(!completeView(session)&&(completeBook||session.revision>=revisionRange))return warnRemote('未能确认手帖完整，已保留本页。请更新后核对。')
+  if(session.revision<revision%revisionRange||session.revision===revision&&completeBook)return
   const month=report()
   if(editingBook(month))return warn()
   const fresh=Book.read(session.book)
   revision=session.revision
+  completeBook=completeView(session)
   refreshBook(fresh,month)
   tell('已同步其他设备的修改')
  }catch{
@@ -432,9 +480,10 @@ function accountMenu(){
  if(local){
   try{
    const snapshot=guestState()
-   if(snapshot.cancelled){
+   if(snapshot.cancelled||snapshot.deposits){
     const guest=guestData(snapshot)
-    if(snapshot.duplicates.length)duplicateCopy={version:'review-only',region:guest.region,trips:snapshot.duplicates}
+    const trips=[...snapshot.duplicates,...snapshot.depositDuplicates,...snapshot.shadowed]
+    if(trips.length)duplicateCopy={version:'review-only',region:guest.region,trips}
    }
   }catch{} // 存储不可用也不妨碍打开账号菜单。
  }
@@ -464,11 +513,14 @@ function accountMenu(){
  if(duplicateCopy)get('#duplicateBackup').onclick=()=>downloadBackup(duplicateCopy,'-取消前旧记录')
 }
 function localStorageAvailable(legacy=false){
- try{return guestRaw(legacy)!==null}catch{return false}
+ try{return guestRaw(legacy)!==null||!legacy&&(localStorage.getItem(cancelledKey)!==null||localStorage.getItem(guestKeys.deposits)!==null)}catch{return false}
 }
 function downloadBackup(book=db,suffix=''){
  // V3.5 读到普通 V3 备份会把取消单当作已结束。只有含取消单的文件才要求新版读取。
- if(book.version===3&&book.trips.some(t=>t.cancelled)){
+ if(book.version===3&&book.trips.some(t=>t.cancelDeposit)){
+  book={...book,version:'3-cancel-deposits'}
+  suffix+='-含取消定金-需V3.7.0或以上'
+ }else if(book.version===3&&book.trips.some(t=>t.cancelled)){
   book={...book,version:'3-cancelled'}
   suffix+='-含取消单-需V3.6.1或以上'
  }
@@ -478,6 +530,106 @@ function downloadBackup(book=db,suffix=''){
  a.href=href
  a.click()
  setTimeout(()=>URL.revokeObjectURL(href),10000)
+}
+
+// 核对时可以关掉弹窗。迟到的回执不能打开已关闭的月报、下载文件或覆盖新编辑。
+function checkingLedger(){
+ return !!ledgerPanel&&sheet.open&&get('#ledgerCheck')===ledgerPanel
+}
+function localBackup(reason){
+ const owner=account,original=db
+ confirmAction('保存本机应急备份？',reason+' 这份文件只包含本页的记录，可能缺少其他设备的修改。请保留原文件，联网同步后再导出账号备份。','保存应急备份',()=>{
+  if(account!==owner||db!==original)return '手帖已变化，请重新导出。'
+  downloadBackup(db,'-本机应急备份-未核对')
+  sheet.close()
+ })
+}
+function accountBackup(book){
+ const cancelled=book.trips.filter(t=>t.cancelled).length
+ const line=`共 ${book.trips.length} 条行程${cancelled?'，其中已取消 '+cancelled+' 条':''}。包含账目、档期、收藏文字和个人设置，不含照片。`
+ modal('已核对账号记录',`<div class="fields"><p class="sub">${line}</p>
+  <p class="meta">如果没有弹出保存提示，可再次保存这份备份。</p>
+  <button type="button" class="secondary wide" id="saveCopy">再次保存</button></div>`)
+ const owner=account
+ const saveCopy=()=>{
+  if(owner!==account||sessionChanged)return dataError('登录状态已变化，请重新打开手帖。')
+  downloadBackup(book,'-账号手帖')
+ }
+ get('#saveCopy').onclick=saveCopy
+ saveCopy()
+}
+
+// 月报先查轻量版本。备份始终读取服务器原件，不从列表、筛选结果或当前视图拼装。
+async function verifyLedger(kind,month=''){
+ if(!account||checkingLedger())return
+ const report=kind==='month',owner=account,original=db
+ const title=report?'收入月报':'导出备份'
+ modal(title,'<p class="sub" id="ledgerCheck" role="status">正在核对账号里的最新记录…</p>')
+ const panel=ledgerPanel=get('#ledgerCheck')
+ const active=()=>ledgerPanel===panel&&checkingLedger()&&account===owner&&db===original
+ const fallback=reason=>{
+  if(report)Monthly.open(month,false,reason+' 当前显示本页记录，金额可能不完整。')
+  else localBackup(reason)
+ }
+ const changedAccount=()=>{
+  sessionChanged=true
+  const message='登录状态已变化，请重新加载后核对账号。'
+  warnRemote(message)
+  if(dirty||saving||syncError)return localBackup(message)
+  modal(title,`<p class="tip amber">${message}</p>${btn('reload','重新加载','primary wide')}`)
+ }
+ function ready(){
+  if(!active())return false
+  if(sessionChanged){changedAccount();return false}
+  if(document.hidden){
+   modal(title,`<p class="sub">已暂停核对，请回到手帖后重试。</p>${btn(report?'monthly':'backup','重新核对','primary wide')}`)
+   return false
+  }
+  if(saving||dirty||syncError){fallback('本页还有修改尚未同步。');return false}
+  return true
+ }
+ try{
+  if(saving)await savingTask
+  if(!ready())return
+  if(navigator.onLine===false)return fallback('当前离线，尚未核对账号记录。')
+  const version=revision
+  let minimum=version%revisionRange
+  function matches(result){
+   if(!ready())return false
+   if(result?.account===null||typeof result?.account==='string'&&result.account!==owner){changedAccount();return false}
+   if(result?.account!==owner||revision!==version||!completeView(result)||result.revision<minimum){
+    fallback('未能确认手帖完整，请重新加载后核对。')
+    return false
+   }
+   return true
+  }
+  let session,fresh
+  try{
+   if(report&&completeBook){
+    const latest=await api('revision')
+    if(!matches(latest))return
+    minimum=latest.revision
+   }
+   if(!report||!completeBook||minimum>version){
+    session=await api('session')
+    if(!matches(session))return
+    fresh=Book.read(session.book)
+   }
+  }catch{
+   if(ready())fallback('暂时无法核对账号记录，请联网后重试。')
+   return
+  }
+  if(fresh&&(session.revision>version||!completeBook)){
+   revision=session.revision
+   completeBook=true
+   refreshBook(fresh)
+  }else warnRemote('')
+  if(report)Monthly.open(month)
+  else accountBackup(session.book)
+ }finally{
+  if(ledgerPanel===panel)ledgerPanel=null
+  if(typeof PageUpdates!=='undefined')PageUpdates.retry()
+ }
 }
 function dataError(message){
  const alert=sheet.querySelector('.err')
@@ -548,17 +700,24 @@ async function accountAction(key){
  if(key==='account'){accountMenu();return}
  if(key==='guestPrivacy'&&!account&&hosted){guestPrivacy();return}
  if(key==='backup'){
-  if(!account&&[...db.trips,...db.blocks].some(t=>Book.isPast(t))){
+  if(account)return verifyLedger('backup')
+  let source=db
+  // 另一访客页面可能已经改过账目或取消了行程。只读新副本，不回写、不绕过历史权限。
+  if(!dirty&&storageOk){
+   try{if(!guestUnchanged())source=readGuestChanges().fresh}
+   catch{return dataError('暂时无法核对本机记录，请保留原页面，检查浏览器存储后重试。')}
+  }
+  if([...source.trips,...source.blocks].some(t=>Book.isPast(t))){
    if(!dirty){signInForHistory();return}
    confirmAction('导出本页可见记录？','这份备份保留当前和未来的行程、私人安排、收藏、介绍和常用设置，不含需登录查看的历史。','导出本页备份',()=>{
     const trips=Book.visible(db.trips,false),blocks=Book.visible(db.blocks,false)
     const id=trips.some(t=>t.id===db.id)?db.id:trips[0]?.id||''
-    downloadBackup({...db,trips,blocks,id},'-不含历史')
+    downloadBackup({...db,trips,blocks,id},'-本机应急备份-不含历史')
     sheet.close()
    })
    return
   }
-  downloadBackup();return
+  downloadBackup(source,dirty||!storageOk?'-本机应急备份':'-访客手帖');return
  }
  if(key==='retry'){flush();return}
  if(key==='import'){importPrompt();return}
@@ -566,7 +725,7 @@ async function accountAction(key){
   try{
    const source=guestState(key.startsWith('previous')?'previous':key!=='move')
    const {raw}=source
-   if(raw===null){dataError('未找到这份访客记录，请重新打开数据管理。');return}
+   if(raw===null&&(source.legacy||!source.cancelled&&!source.deposits)){dataError('未找到这份访客记录，请重新打开数据管理。');return}
    if(!key.endsWith('Backup'))importBook(JSON.stringify(guestData(source)),undefined,source)
    else{
     const old=Book.read(JSON.parse(raw))

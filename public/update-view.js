@@ -107,7 +107,11 @@ const UpdateView=(()=>{
   return ()=>{
    if(Number.isFinite(view.y))window.scrollTo(0,Math.max(0,view.y))
    if(view.menu===true)accountMenu()
-   else if(page==='bills'&&account&&validMonth(view.report))Monthly.open(view.report,view.card===true)
+   else if(page==='bills'&&account&&validMonth(view.report)){
+    // 刚启动时已读取一次会话，只有完整手帖能直接恢复月报或月度小卡。
+    if(completeBook)Monthly.open(view.report,view.card===true)
+    else showMonthlyReport(view.report)
+   }
    if(sheet.open&&Number.isFinite(view.top))sheet.scrollTop=Math.max(0,view.top)
   }
  }

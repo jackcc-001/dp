@@ -7,6 +7,7 @@ const {start} = require('../scripts/dev')
 const {init} = require('../scripts/init')
 const {createHandler} = require('../lib/service')
 const {context, adminReady} = require('../lib/auth')
+const Book = require('../public/book')
 const Availability = require('../public/availability')
 const Monthly = require('../public/monthly')
 
@@ -489,6 +490,130 @@ test('手机手帖与运营后台联调',async t=>{
     await db.query("UPDATE sessions SET expires_at=now()-interval '1 hour'")
     await request('feedback',null,relogin.cookie,401)
     assert.equal((await request('session',null,relogin.cookie)).account,null)
+  })
+  await t.test('取消单可先保留待协商定金，多代页面交替使用',async t=>{
+    const latest=(route,data,cookie,status=200)=>send('/api/'+route,data,cookie,status,origin,true,{'X-Walkbook-Cancel-Deposits':'1'})
+    const credentials={username:'取消单定金测试',password:randomPassword()}
+    const {account,cookie,book,revision}=await latest('register',credentials)
+    const current=()=>latest('session',null,cookie)
+    const payload=({book,revision})=>({account,book,revision,placeDetails:1,cardProfile:1,cancellations:1})
+    const save=(state,status=200)=>latest('book',payload(state),cookie,status)
+    const sample={region:{...Book.japan,currency:'CNY'},title:'测试站',kind:'陪同',date:'2099-05-10',people:2,
+      start:600,end:780,stops:[{title:'测试站',text:'北口'}],paid:80,price:300,
+      extras:[{minutes:30,money:50}],expenses:[{label:'车票',own:true,money:17.5},{label:'门票',money:28,own:false}]}
+    const order={...sample,id:'negotiation',deposit:{amount:100,plan:'returned',applied:15,returned:10,
+      log:[{mode:'applied',amount:15,at:1},{mode:'returned',amount:10,at:2}]}}
+    const ordinary={...sample,id:'ordinary',done:true,cancelled:true}
+    const other={...sample,id:'other',date:'2099-05-11'}
+    book.trips.push(order,ordinary,other)
+    book.id=order.id
+    await full('book',payload({book,revision}),cookie)
+    const initial=await current()
+    await t.test('仅完整视图确认手帖和版本可用于核对月报及备份',async()=>{
+      for(const api of [latest,full,request]){
+        for(const route of ['session','revision']){
+          const result=await api(route,null,cookie)
+          assert.equal(result.complete,api===latest?true:undefined)
+          assert.equal((await api(route,null,'')).complete,undefined)
+        }
+      }
+    })
+    const original=initial.book.trips[0]
+    const pending=structuredClone(initial)
+    const trip=pending.book.trips[0]
+    trip.cancelDeposit=Book.cancelDecision(trip,'later')
+    Object.assign(trip,{done:true,cancelled:true})
+    await t.test('首次取消保护原账和定金流水，允许同批追加与原请求重试',async()=>{
+      for(const change of [
+        t=>t.deposit.amount=90,t=>t.deposit.log[0].at=10,t=>t.deposit.log.reverse(),
+        t=>t.expenses.pop(),t=>t.extras.pop(),t=>t.paid=0,t=>t.price=100,t=>t.region.currency='USD'
+      ]){
+        const altered=structuredClone(pending)
+        change(altered.book.trips[0])
+        assert.match((await save(altered,409)).error,/备份/)
+      }
+      await full('book',payload(pending),cookie,409)
+      assert.deepEqual(await current(),initial)
+      trip.paid+=5
+      trip.expenses.push({label:'交通',money:6,own:true})
+      trip.deposit.returned+=5
+      trip.deposit.log.push({mode:'returned',at:3,amount:5})
+      for(let i=0;i<2;i++)assert.equal((await save(pending)).revision,initial.revision+1)
+      const saved=await current()
+      assert.deepEqual(saved.book.trips[0],trip)
+      assert.equal(Book.totals(trip).pending,70)
+      assert.equal(Availability.check(saved.book,saved.book.trips,[{date:trip.date,start:trip.start,end:trip.end}]),'')
+    })
+    await t.test('登录、会话和唤醒按页面过滤。旧页保存补齐隐藏行程，拒绝冲突及可见归档误删',async()=>{
+      const latestSession=await current()
+      for(const [api,ids] of [[latest,[trip.id,ordinary.id,other.id]],[full,[ordinary.id,other.id]],[request,[other.id]]]){
+        const login=await api('login',credentials)
+        const page=await api('handle?action=session',null,cookie)
+        assert.equal(page.complete,api===latest?true:undefined)
+        assert.equal(login.complete,page.complete)
+        assert.equal(page.revision,login.revision)
+        assert.equal(page.revision,(await api('revision',null,login.cookie)).revision)
+        assert.deepEqual(login.book,page.book)
+        assert.deepEqual(page.book.trips.map(t=>t.id),ids)
+        assert.equal(page.book.id,ids[0])
+        if(api===latest)continue
+        const collision=structuredClone(page)
+        collision.book.trips.push(original)
+        await api('book',payload(collision),cookie,409)
+        if(api===full){
+          const removed=structuredClone(page)
+          removed.book.trips.shift()
+          await api('book',payload(removed),cookie,409)
+        }
+        page.book.trips.find(t=>t.id===other.id).note='旧版核对'+ids.length
+        for(let i=0;i<2;i++)assert.equal((await api('book',payload(page),cookie)).revision,page.revision+1)
+        const fresh=await current()
+        assert.deepEqual(fresh.book.trips.find(t=>t.id===trip.id),trip)
+        assert.equal(fresh.book.trips.find(t=>t.id===other.id).note,'旧版核对'+ids.length)
+        assert.equal((await api('revision',null,cookie)).revision,page.revision+1)
+      }
+      await save(latestSession,409)
+    })
+    await t.test('待协商只能一次确认。拒绝金额不符、连带改账、删除或恢复行程，并发确认仅保留一份',async()=>{
+      const open=await current()
+      const draft=change=>{
+        const next=structuredClone(open)
+        const row=next.book.trips.find(t=>t.id===trip.id)
+        row.cancelDeposit=Book.cancelDecision(row,'partial','40.25')
+        change(row,next.book)
+        return next
+      }
+      for(const alter of [t=>t.cancelDeposit.retained++,t=>t.cancelDeposit.returned=-1,t=>t.cancelDeposit.at=-1]){
+        await save(draft(alter),400)
+      }
+      for(const alter of [t=>t.paid++,t=>t.deposit.log[0].at++,t=>t.stops[0].text='变动',
+        (t,b)=>b.trips.splice(b.trips.indexOf(t),1),
+        t=>{delete t.cancelDeposit;delete t.cancelled;t.done=false}]){
+        await save(draft(alter),409)
+      }
+      assert.deepEqual(await current(),open)
+      const candidates=[draft(()=>{}),draft(t=>{t.cancelDeposit={returned:0,retained:70,at:4}})]
+      const statuses=await Promise.all(candidates.map(item=>fetch(origin+'/api/book',{
+        method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json',
+          'X-Walkbook-Cancellations':'1','X-Walkbook-Cancel-Deposits':'1'},body:JSON.stringify(payload(item))
+      }).then(res=>res.status)))
+      assert.deepEqual([...statuses].sort(),[200,409])
+      const winner=candidates[statuses.indexOf(200)],otherAttempt=candidates[statuses.indexOf(409)]
+      assert.equal((await save(winner)).revision,open.revision+1)
+      const final=await current()
+      assert.deepEqual(final.book,winner.book)
+      const resolved=final.book.trips.find(t=>t.id===trip.id)
+      assert.deepEqual({...resolved,cancelDeposit:{pending:true}},trip)
+      assert.equal(Book.totals(resolved).pending,0)
+      await save({...otherAttempt,revision:final.revision},409)
+      await save({...open,revision:final.revision},409)
+      const old=await full('session',null,cookie)
+      assert.equal(old.book.trips.some(t=>t.id===trip.id),false)
+      assert.equal((await full('revision',null,cookie)).revision,old.revision)
+      old.book.profile.name='更新旧页'
+      await full('book',payload(old),cookie)
+      assert.deepEqual((await current()).book.trips.find(t=>t.id===trip.id),resolved)
+    })
   })
 })
 

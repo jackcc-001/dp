@@ -24,6 +24,47 @@ test('分次抵扣、退还、撤销、拒绝重复处理',()=>{
  Book.settle(t,'returned',100)
  assert.equal(Book.totals(t).due,500.25)
 })
+test('取消后只分配原定金余额，不能撤销原流水、重复处理或把已抵扣当成收入',()=>{
+ const book=fixture(),t=book.trips[0]
+ Book.settle(t,'applied',19.99)
+ Book.settle(t,'returned',20)
+ const original=structuredClone(t.deposit)
+ t.cancelDeposit=Book.cancelDecision(t,'later')
+ t.cancelled=t.done=true
+ assert.deepEqual(Book.read(book),book)
+ assert.equal(Book.totals(t).pending,60.01)
+ assert.equal(Book.totals(t).credit,0)
+ assert.equal(Book.totals(t).due,null)
+ assert.throws(()=>Book.settle(t,'returned',40))
+ assert.throws(()=>Book.undo(t))
+ for(const bad of ['-10','0','60.01','60.02','1.001','',Infinity,NaN])assert.throws(()=>Book.cancelDecision(t,'partial',bad))
+ t.cancelDeposit=Book.cancelDecision(t,'partial','60')
+ assert.equal(t.cancelDeposit.retained,.01)
+ assert.deepEqual(t.deposit,original)
+ assert.equal(Book.totals(t).pending,0)
+ assert.throws(()=>Book.cancelDecision(t,'refund'))
+ assert.deepEqual(Book.read({...book,version:'3-cancel-deposits'}),book)
+})
+test('取消定金记录校验精度、金额守恒和归档状态，拒绝损坏备份',()=>{
+ const book=fixture(),t=book.trips[0]
+ t.region={...Book.japan}
+ Object.assign(t,Book.pricing('fixed','JPY',500))
+ assert.throws(()=>Book.cancelDecision(t,'partial',10.1))
+ const valid={returned:25,retained:75,at:1000}
+ t.cancelDeposit=valid
+ assert.throws(()=>Book.read(book))
+ t.cancelled=t.done=true
+ assert.deepEqual(Book.read(book),book)
+ for(const value of [null,undefined,{},[],{pending:false},{pending:true,returned:5},{...valid,at:-3},
+  {...valid,retained:74},{...valid,returned:26},{...valid,retained:-1,returned:101},
+  {...valid,returned:25.1,retained:74.9},{...valid,retained:'75'},{...valid,pending:true}]){
+  t.cancelDeposit=value
+  assert.throws(()=>Book.read(book))
+ }
+ t.deposit.amount=0
+ t.cancelDeposit={pending:true}
+ assert.throws(()=>Book.read(book))
+})
 test('只抵服务费，不抵客人垫付，个人支出不向客人收费',()=>{
  const t=fixture().trips[0]
  t.expenses.push({own:false,label:'垫付',money:30},{own:true,label:'个人花费',money:20})

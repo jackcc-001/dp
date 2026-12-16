@@ -72,5 +72,53 @@ const QuickBill=(()=>{
   </section>`
  }
 
- return {menu,payment,review}
+ // 立即处理和取消后补记共用同一张表。未选定金额前不写退款或收入。
+ function cancelFields(t){
+  const {amount,returned,applied}=t.deposit
+  const summary=['已收 '+money(amount,t),returned?'已退 '+money(returned,t):'',applied?'已抵扣 '+money(applied,t):''].filter(Boolean)
+  const options=[['refund','全额退还'],['partial','部分退还'],['retain','全部保留']]
+  if(!t.cancelled)options.push(['later','稍后处理'])
+  return `<fieldset class="cancel-funds">
+   <legend>待处理定金 ${money(pending(t),t)}</legend>
+   <p class="meta">${summary.join(' · ')}${returned||applied?'。只处理剩余金额。':''}</p>
+   <div class="cancel-options">${options.map(([value,label])=>`<label><input type="radio" name="resolution" value="${value}" required ${value==='later'?'checked':''}><span>${label}</span></label>`).join('')}</div>
+   <div id="refundPart" hidden>${amountField('本次实际退还','refundAmount','',t.region.currency)}</div>
+   <p class="sub" id="cancelPreview" role="status"></p>
+   <label class="check" id="cancelCheck" hidden><input type="checkbox" name="confirmDeposit"><span id="cancelAgreement"></span></label>
+  </fieldset>`
+ }
+ function wireCancel(t){
+  const node=sheet.querySelector('form')
+  const {resolution,refundAmount,confirmDeposit}=node.elements
+  const preview=get('#cancelPreview'),part=get('#refundPart'),check=get('#cancelCheck')
+  const unit=10**Book.digits(t.region.currency)
+  refundAmount.min=1/unit
+  refundAmount.max=(Math.round(pending(t)*unit)-1)/unit
+  if(Number(refundAmount.max)<=0)node.querySelector('[value="partial"]').disabled=true
+  function draw(){
+   const choice=resolution.value
+   const partial=choice==='partial'
+   part.hidden=refundAmount.disabled=!partial
+   check.hidden=confirmDeposit.disabled=!choice||choice==='later'
+   confirmDeposit.required=!check.hidden
+   confirmDeposit.checked=false
+   get('#cancelAgreement').textContent=choice==='retain'?'已按约定确认保留金额':partial?'已实际退款，退还和保留金额无误':'已实际退还全部待处理定金'
+   if(!choice){preview.textContent='只记账，不会转账。请按实际情况选择。';return}
+   if(choice==='later'){preview.textContent='先释放档期，协商好后到「账单」处理。待处理定金不计入收入。';return}
+   if(partial&&!refundAmount.value){preview.textContent='填写本次已退金额，其余部分将记为保留定金。';return}
+   try{
+    const split=Book.cancelDecision(t,choice,refundAmount.value)
+    preview.textContent='本次退还 '+money(split.returned,t)+' · 保留 '+money(split.retained,t)+'。确认后只读，不会自动转账。'
+   }catch(error){preview.textContent=error.message}
+  }
+  for(const option of resolution)option.onchange=draw
+  refundAmount.oninput=draw
+  draw()
+ }
+ function decision(t,data){
+  const result=Book.cancelDecision(t,data.resolution,data.refundAmount)
+  if(!result.pending&&!data.confirmDeposit)throw Error('请核对实际退还和保留的金额。')
+  return result
+ }
+ return {menu,payment,review,cancelFields,wireCancel,decision}
 })()

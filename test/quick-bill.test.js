@@ -14,15 +14,21 @@ function screen(props={},currency='CNY'){
  const raw={id:'booking',date:'2026-12-15',title:'测试 <站前>',kind:'陪同',people:1,region:{...Book.japan,currency},
   start:600,end:900,stops:[{title:'站前'}],price:300,expenses:[],extras:[],paid:0,...props}
  const db=Book.read({...Book.blank(),trips:[raw]})
- const input={step:10**-Book.digits(currency),value:''},preview={},sheet={addEventListener(){}}
- const ui={input,preview,calls:[],t:db.trips[0]}
- const nodes={'[name=paid]':input,'#receivedPreview':preview,'#sheet':sheet}
+ const input={step:10**-Book.digits(currency),value:''},preview={}
+ const resolution=[{},{},{},{}],refundAmount={value:''},confirmDeposit={}
+ const sheet={addEventListener(){},querySelector:()=>({elements:{resolution,refundAmount,confirmDeposit},querySelector:()=>resolution[1]})}
+ const ui={input,preview,calls:[],t:db.trips[0],resolution,refundAmount,confirmDeposit,cancelPreview:{}}
+ const nodes={'[name=paid]':input,'#receivedPreview':preview,'#sheet':sheet,'#cancelPreview':ui.cancelPreview,
+  '#cancelCheck':{},'#refundPart':{},'#cancelAgreement':{}}
  const document={querySelector:key=>nodes[key],addEventListener(){}}
  return runInNewContext(source+`
   changed=(message,top,...features)=>{ui.calls.push(features.join(','))}
   modal=(title,html)=>{Object.assign(ui,{title,html})}
-  form=(title,html,label,submit,alt)=>{Object.assign(ui,{title,html,label,submit,alt})}
-  Object.assign(ui,{action,db,conflict,bill:()=>bill(trip()),statement:()=>asText(trip(),'statement')})
+  form=(title,html,label,submit,alt)=>{
+   Object.assign(ui,{title,html,label,submit,alt})
+   ui.resolution.value=/value="later"[^>]*checked/.test(html)?'later':''
+  }
+  Object.assign(ui,{action,db,conflict,cancelledView,bill:()=>bill(trip()),statement:()=>asText(trip(),'statement')})
  `,{Book,CardOptions,db,ui,account:'testing',document,hosted:false,setInterval(){},HomeScreen:{renderBanner(){}},boot:async()=>{}})
 }
 
@@ -106,7 +112,7 @@ test('分别前同屏核对未定时长、待处理定金、实收和垫付，�
  assert.equal(Monthly.summarize(ui.db.trips,before.date.slice(0,7)).count,1)
 })
 
-test('从分别前进入取消时先检查未处理定金，不结束或删除原单',async()=>{
+test('从分别前可先取消再处理定金，释放档期后仍能从待处理账单补记，只分配剩余金额',async()=>{
  const ui=screen({deposit:{amount:100,plan:'returned',log:[]}})
  Book.settle(ui.t,'returned',40)
  const before=structuredClone(ui.t)
@@ -114,12 +120,65 @@ test('从分别前进入取消时先检查未处理定金，不结束或删除�
  assert.match(ui.html,/data-do="cancelTrip" data-trip-id="booking">[^<]*取消行程/)
  assert.doesNotMatch(ui.html,/data-do="deleteMistake"/)
  await ui.action('cancelTrip',before.id)
- assert.match(ui.title,/还有定金待处理/)
- assert.match(ui.html,/60 元人民币 待处理/)
- assert.match(ui.html,/去处理定金/)
- assert.equal(ui.submit,undefined)
+ assert.match(ui.html,/待处理定金 60 元人民币/)
+ assert.match(ui.html,/已退 40 元人民币/)
+ assert.match(ui.html,/value="later"[^>]*checked/)
+ assert.match(ui.cancelPreview.textContent,/先释放档期/)
+ assert.doesNotMatch(ui.html,/删除误录/)
  assert.deepEqual(ui.t,before)
  assert.deepEqual(ui.calls,[])
+ ui.submit({resolution:'later'})
+ assert.equal(ui.conflict(before.date,before.start,before.end),undefined)
+ assert.deepEqual(ui.t,{...before,done:true,cancelled:true,cancelDeposit:{pending:true}})
+ assert.deepEqual(Book.list(ui.db.trips,{mode:'due'}),[ui.t])
+ assert.deepEqual(Book.list(ui.db.trips,{mode:'upcoming'}),[])
+ assert.match(ui.cancelledView(ui.t),/处理定金/)
+ assert.equal(Monthly.summarize(ui.db.trips,'2026-12').count,0)
+ await ui.action('cancelDeposit:'+before.id)
+ assert.doesNotMatch(ui.html,/value="later"/)
+ ui.resolution.value='partial'
+ ui.resolution[1].onchange()
+ ui.confirmDeposit.checked=true
+ ui.refundAmount.value='10.07'
+ ui.refundAmount.oninput()
+ assert.equal(ui.confirmDeposit.checked,false)
+ assert.match(ui.cancelPreview.textContent,/退还 10.07 元人民币 · 保留 49.93 元人民币/)
+ const choice={resolution:'partial',refundAmount:'10.07'}
+ assert.match(ui.submit(choice),/核对/)
+ assert.equal(ui.t.cancelDeposit.pending,true)
+ ui.submit({...choice,confirmDeposit:'on'})
+ const final=structuredClone(ui.t)
+ assert.match(ui.submit({...choice,confirmDeposit:'on'}),/记录已变化/)
+ assert.deepEqual(ui.t,final)
+ assert.deepEqual(ui.calls,['trip','bill'])
+ const saved=Book.read(structuredClone(ui.db)).trips[0]
+ assert.deepEqual(saved.deposit,before.deposit)
+ assert.deepEqual(Book.list([saved],{mode:'due'}),[])
+ assert.equal(Book.totals(saved).pending,0)
+ assert.equal(saved.cancelDeposit.returned,10.07)
+ assert.equal(saved.cancelDeposit.retained,49.93)
+ assert.equal(Monthly.summarize([saved],'2026-12').currencies[0].net,49.93)
+ assert.doesNotMatch(ui.cancelledView(saved),/data-do="cancelDeposit:/)
+})
+
+test('取消时可全退、部分退或全部保留，确认前金额不变，重新打开只计一次',async()=>{
+ for(const [resolution,returned,retained] of [['refund',100,0],['partial',40,60],['retain',0,100]]){
+  const ui=screen({...Book.pricing('hourly','CNY',130),deposit:{amount:100,plan:'applied',log:[]}})
+  const before=structuredClone(ui.t)
+  await ui.action('cancelTrip:edit',before.id)
+  assert.doesNotMatch(ui.html,/删除误录/)
+  assert.match(ui.submit({resolution:'partial',refundAmount:'140',confirmDeposit:'on'}),/部分退还/)
+  assert.match(ui.submit({resolution,refundAmount:'40'}),/核对/)
+  assert.deepEqual(ui.t,before)
+  ui.submit({resolution,refundAmount:'40',confirmDeposit:'on'})
+  const saved=Book.read(structuredClone(ui.db)).trips[0]
+  assert.deepEqual(saved,{...before,cancelled:true,done:true,cancelDeposit:{returned,retained,at:saved.cancelDeposit.at}})
+  const month=Monthly.summarize([saved],'2026-12')
+  assert.equal(month.count,0)
+  assert.equal(month.currencies[0]?.net||0,retained)
+  assert.equal(month.currencies[0]?.fee||0,0)
+  assert.equal(ui.conflict(before.date,before.start,before.end),undefined)
+ }
 })
 
 test('分别前转取消需先核对收款或垫付，确认后释放档期，重开保留原账和路线且不计月报',async()=>{

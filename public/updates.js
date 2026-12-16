@@ -6,11 +6,13 @@ const PageUpdates=(()=>{
  const validBuild=value=>typeof value==='string'&&/^[a-f0-9]{20}$/.test(value)
  const enabled=validBuild(build)
  let latest=null,pending=null,leaving=false,interactions=0
- let deferred=false,retryTimer
+ const interval=5*60*1000,idleDelay=1200
+ let deferred=false,retryTimer,periodicTimer,idleAfter=0
  const different=()=>latest&&latest.build!==build
  const label=()=>latest.version===version?'手帖有更新':'可更新至 V'+latest.version
 
  function blocked(){
+  if(typeof checkingLedger==='function'&&checkingLedger())return '正在核对账目，请稍后更新。'
   if(saving||dirty||syncError||(!account&&!storageOk))return '请先确认手帖已保存，再更新。'
   if(feedbackDraft.message.trim())return '意见反馈里还有草稿，请先发送或清空再更新。'
   return ''
@@ -25,12 +27,16 @@ const PageUpdates=(()=>{
  }
  // 等表单关闭或最后一次写入得到确认后，空闲时再核对一次版本。
  function retry(){
-  if(!deferred||leaving||pending||document.hidden||!safe())return
+  if(!deferred||leaving||pending||document.hidden||navigator.onLine===false||!safe())return
   const start=interactions
   clearTimeout(retryTimer)
   retryTimer=setTimeout(()=>{
    if(deferred&&start===interactions&&safe())check('resume')
-  },1200)
+  },idleDelay)
+ }
+ function pause(){
+  clearTimeout(periodicTimer)
+  clearTimeout(retryTimer)
  }
  function display(message=''){
   const banner=get('#updateBanner')
@@ -67,11 +73,19 @@ const PageUpdates=(()=>{
  }
 
  async function check(mode){
-  if(!enabled||leaving||document.hidden||pending)return
+  if(!enabled||leaving||document.hidden)return
   const manual=mode==='manual'||mode==='apply'
+  if(navigator.onLine===false){
+   if(manual)display('请联网后再更新。')
+   return
+  }
+  // 长期停在前台也能发现新版本。唤醒、重连或手动检查后重新计时，共用在途请求。
+  clearTimeout(periodicTimer)
+  periodicTimer=setTimeout(()=>check('periodic'),interval)
+  if(pending)return
   deferred=false
   const start=interactions
-  const auto=(mode==='resume'||mode==='online')&&safe()
+  const auto=(mode==='resume'||mode==='online'||mode==='periodic'&&Date.now()>=idleAfter)&&safe()
   const menu=sheet.open?get('#checkUpdate'):null
   pending=fetchRelease()
   display()
@@ -97,7 +111,11 @@ const PageUpdates=(()=>{
    return
   }
   const warning=blocked()
-  if(warning||navigator.onLine===false){display(warning||'请联网后再更新。');return}
+  if(warning||navigator.onLine===false){
+   deferred=!!warning&&!url.searchParams.has('wbBuild')
+   display(warning||'请联网后再更新。')
+   return
+  }
   if((typeof UpdateView==='undefined'||!UpdateView.remember(latest.build))&&!apply){
    display('暂时无法保留浏览位置，点「立即更新」可重新打开手帖。')
    return
@@ -105,7 +123,7 @@ const PageUpdates=(()=>{
   leaving=true
   display('正在更新…')
   url.searchParams.set('wbBuild',latest.build)
-  try{location.replace(url.href)}
+  try{location.replace(url.href);pause()}
   catch{leaving=false;display('暂时无法打开新版，请稍后重试。')}
  }
 
@@ -118,17 +136,21 @@ const PageUpdates=(()=>{
    try{history.replaceState(history.state,'',url.href)}catch{} // 部分内置浏览器限制修改地址
   }
   get('#updateNow').onclick=()=>check('apply')
-  const touched=()=>{interactions++;retry()}
+  const touched=()=>{interactions++;idleAfter=Date.now()+idleDelay;retry()}
   for(const event of ['pointerdown','keydown','input','change','wheel','touchmove'])document.addEventListener(event,touched,true)
   document.addEventListener('focusout',()=>{if(deferred)queueMicrotask(retry)},true)
   document.addEventListener('close',retry,true)
-  const background=()=>{if(!leaving&&typeof UpdateView!=='undefined')UpdateView.background(safe())}
+  const background=()=>{
+   pause()
+   if(!leaving&&typeof UpdateView!=='undefined')UpdateView.background(safe())
+  }
   document.addEventListener('visibilitychange',()=>{
    if(document.hidden){touched();background()}
    else check('resume')
   })
   window.addEventListener('pagehide',background)
   window.addEventListener('pageshow',event=>{if(event.persisted)check('resume')})
+  window.addEventListener('offline',pause)
   window.addEventListener('online',()=>check('online'))
   // 已经带着更新标记启动过一次时，只提示下一次更新，避免相邻部署来回跳转。
   check(target?'verify':'resume')

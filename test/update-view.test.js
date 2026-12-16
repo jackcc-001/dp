@@ -31,7 +31,7 @@ async function start({build=before,account=person,target='',desktop='ios',local=
   document:{documentElement:{dataset:{build,server:'1'}},addEventListener(){}},
   window:{localStorage:local,sessionStorage:tab,matchMedia:()=>({matches:desktop==='android'}),
    scrollY:0,scrollTo(_x,y){this.scrollY=y},addEventListener(){}},
-  session:{account,book,revision:8},requests,
+  session:{account,book,revision:8,complete:!!account},requests,
   page:'',day:'',filters:{},sheet,feedbackDraft:{},initial:Book.blank,
   today:()=>today,startPage:()=>trips.length?'walk':'welcome',isDemo:id=>id==='sample',
   archiveState:()=>({bills:{mode:'all',month:'',query:''},trips:{mode:'all',month:'',query:''}}),

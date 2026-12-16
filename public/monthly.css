@@ -16,13 +16,15 @@
 .monthly-stats small{color:#527463;margin-top:auto}
 .monthly-book{border:1px solid var(--edge);padding:15px 16px;border-radius:17px}
 .monthly-book .row{flex-wrap:wrap;margin-bottom:10px}
-.monthly-book dl div{display:flex;gap:10px;justify-content:space-between;align-items:baseline;padding:5px 0}
-.monthly-book dt{font-size:.9rem;flex-shrink:0}
-.monthly-book dd{text-align:right;font-weight:600;overflow-wrap:anywhere}
+.monthly-book dl div{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:5px 0}
+.monthly-book dt{font-size:.9rem}
+.monthly-book dd{margin-left:auto;text-align:right;font-weight:600;overflow-wrap:anywhere}
 .monthly-book dl div:last-child{border-top:1px dashed var(--edge);margin-top:5px;padding-top:10px;color:var(--green)}
 .monthly-book dl div:last-child dd{font-size:1.2rem}
 .monthly-book p{margin:5px 0 0}
 .monthly-pending{font-size:.83rem;color:var(--gold)}
+.monthly-review summary .monthly-pending{margin:0 9px 0 auto;padding-left:6px}
+.monthly-review.optional>summary:after{flex-shrink:0}
 .monthly-review .tag{flex-shrink:0}
 .monthly-review .record{padding-block:11px}
 .monthly-note p{margin-bottom:9px}

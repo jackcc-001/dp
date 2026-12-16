@@ -144,7 +144,22 @@ test('访客写盘失败、切换到下一单或已结束时，清空和取消�
  assert.deepEqual(screen.saves,[])
 })
 
-test('待处理定金不能归档，确认取消后保留退款和费用，行程、账单、推荐与冲突判定一致',()=>{
+test('访客取消最后一单后仍能处理定金，处理后提示原账在本机，不展示历史账目',()=>{
+ const db=book({title:'测试集合点',done:true,cancelled:true,cancelDeposit:{pending:true}})
+ const main={}
+ const archive=runInNewContext(source+'\narchive',{db,Book,account:'',document:{querySelector:()=>main}})
+ archive('bills')
+ assert.match(main.innerHTML,/取消后待处理的定金/)
+ assert.match(main.innerHTML,/data-do="cancelDeposit:test"/)
+ const t=db.trips[0]
+ t.cancelDeposit=Book.cancelDecision(t,'retain')
+ archive('bills')
+ assert.match(main.innerHTML,/取消后的定金已记录/)
+ assert.match(main.innerHTML,/历史账单/)
+ assert.doesNotMatch(main.innerHTML,/还没有账单|测试集合点|取消前的账目|100 日元|cancelDeposit:test/)
+})
+
+test('旧归档不能隐去待处理定金，确认取消后保留退款和费用，行程、账单、推荐与冲突判定一致',()=>{
  const db=book({expenses:[{money:110,own:true,label:'车费'}]})
  const t=db.trips[0]
  assert.throws(()=>Book.read({...db,trips:[{...t,cancelled:true,done:true}]}))

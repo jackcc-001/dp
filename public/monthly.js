@@ -13,13 +13,28 @@ const Monthly=(()=>{
  function summarize(trips,month,now=Date.now()){
   const groups=new Map(),days=new Set(),balances=new Map()
   const totals={month,count:0,days:0,timed:0,minutes:0,today:0,future:0,unsettled:[],currencies:[]}
+  function groupFor(code){
+   if(!groups.has(code)){
+    groups.set(code,{code,count:0,fee:0,own:0,unpriced:0,unsettled:0})
+    balances.set(code,{collect:0,refund:0,pending:0})
+   }
+   return groups.get(code)
+  }
   for(const trip of ledger.list(trips,{month},now)){
    if(trip.cancelled){
-    // 原报价不作为收入。保留可核对的取消支出，不增加出勤天数、计费时长或待收。
+    // 只计取消时明确保留的金额。旧单的实收、抵扣和退款记录不能用来反推。
     if(!totals.cancelled)totals.cancelled=[]
     const code=trip.region.currency,scale=10**ledger.digits(code)
     const own=trip.expenses.reduce((sum,e)=>sum+(e.own?Math.round(e.money*scale):0),0)/scale
-    totals.cancelled.push({id:trip.id,date:trip.date,title:trip.title,code,own})
+    const item={id:trip.id,date:trip.date,title:trip.title,code,own}
+    const deposit=trip.cancelDeposit
+    if(deposit?.pending)item.pending=ledger.totals(trip).pending
+    else if(deposit?.retained){
+     const group=groupFor(code)
+     group.retained=(group.retained||0)+Math.round(deposit.retained*scale)
+     item.retained=deposit.retained
+    }
+    totals.cancelled.push(item)
     continue
    }
    if(!ledger.isPast(trip,now)){
@@ -28,11 +43,9 @@ const Monthly=(()=>{
     continue
    }
    const code=trip.region.currency
-   if(!groups.has(code))groups.set(code,{code,count:0,fee:0,own:0,unpriced:0,unsettled:0})
-   const group=groups.get(code)
+   const group=groupFor(code)
    const scale=10**ledger.digits(code)
    const {fee,due,pending}=ledger.totals(trip)
-   if(!balances.has(code))balances.set(code,{collect:0,refund:0,pending:0})
    const balance=balances.get(code)
    // 未处理的定金可能用于抵扣。此时不要把原价当作最终尾款。
    if(pending)balance.pending+=Math.round(pending*scale)
@@ -58,21 +71,23 @@ const Monthly=(()=>{
   totals.days=days.size
   totals.balances={}
   for(const group of groups.values()){
-   const {code,fee,own,unpriced,count}=group
+   const {code,fee,own,unpriced,count,retained=0}=group
    const scale=10**ledger.digits(code)
    const balance=balances.get(code)
    totals.balances[code]={collect:balance.collect/scale,refund:balance.refund/scale,pending:balance.pending/scale}
-   totals.currencies.push({...group,fee:unpriced===count?null:fee/scale,own:own/scale,net:unpriced?null:(fee-own)/scale})
+   totals.currencies.push({...group,fee:count&&unpriced===count?null:fee/scale,own:own/scale,
+    ...(retained?{retained:retained/scale}:{}),net:unpriced?null:(fee+retained-own)/scale})
   }
   return totals
  }
 
+ const amount=(value,code)=>value.toLocaleString('zh-CN',{maximumFractionDigits:ledger.digits(code)})
  function currencySection(group,previous,balance){
-  const {code,count,fee,own,net,unpriced,unsettled}=group
-  const format=value=>Number(value).toLocaleString('zh-CN',{maximumFractionDigits:ledger.digits(code)})
+  const {code,count,fee,own,net,unpriced,unsettled,retained}=group
+  const format=value=>amount(value,code)
   const name=unit(code)
-  const comparison=previous.currencies.find(row=>row.code===code)
-  let note='上月没有同币种记录'
+  const comparison=previous.currencies.find(row=>row.code===code&&row.count)
+  let note='上月没有同币种陪同记录'
   if(comparison){
    if(comparison.unpriced||unpriced)note='有服务费待确认，暂不比较'
    else{
@@ -81,9 +96,10 @@ const Monthly=(()=>{
    }
   }
   return `<section class="monthly-book">
-   <div class="row"><h3>${name===code?code:name+' · '+code}</h3><span class="meta">${count} 单 · ${unsettled?'待处理 '+unsettled+' 单':'已结清'}</span></div>
+   <div class="row"><h3>${name===code?code:name+' · '+code}</h3><span class="meta">${count?'陪同 '+count+' 单 · '+(unsettled?'待处理 '+unsettled+' 单':'已结清'):'仅有保留定金'}</span></div>
    <dl>
     <div><dt>已确认服务费</dt><dd>${fee===null?'待确认':format(fee)}</dd></div>
+    ${retained?`<div><dt>取消行程保留定金</dt><dd>${format(retained)}</dd></div>`:''}
     <div><dt>个人支出</dt><dd>${format(own)}</dd></div>
     <div><dt>扣除支出后</dt><dd>${net===null?'待补全':format(net)}</dd></div>
    </dl>
@@ -93,7 +109,7 @@ const Monthly=(()=>{
     balance.pending?'定金待处理 '+format(balance.pending):''
    ].filter(Boolean).join(' · ')}</p>`:''}
    ${balance.pending?'<p class="meta">定金未处理的账单暂不合计尾款。</p>':''}
-   <p class="meta">${note}</p>
+   ${count?`<p class="meta">${note}</p>`:''}
   </section>`
  }
  function outstanding(rows){
@@ -105,30 +121,39 @@ const Monthly=(()=>{
     <span class="tag amber">${state[item.status]}</span><span class="arrow" aria-hidden="true">›</span></button>`).join('')}
   </details>`
  }
+ function cancellations(rows=[]){
+  if(!rows.length)return ''
+  const pending=rows.filter(item=>item.pending)
+  const ordered=pending.length?[...pending,...rows.filter(item=>!item.pending)]:rows
+  return `<details class="monthly-review optional"${pending.length?' open':''}>
+   <summary><span>已取消 · ${rows.length} 单</span>${pending.length?`<span class="monthly-pending">${pending.length} 笔定金待协商</span>`:''}</summary>
+   <p class="sub">取消单不计出勤、服务费和个人支出。${pending.length?'点开待协商的记录可处理定金。':'点开可看原账目。'}</p>
+   ${ordered.map(item=>`<button type="button" class="record" data-do="invoice:${escapeText(item.id)}">
+    <span class="record-info"><strong>${escapeText(item.title)}</strong>
+     <span class="meta">${dayLabel(item.date)}${item.own?' · 个人花费 '+amount(item.own,item.code)+' '+item.code:''}</span>
+     ${item.pending?`<span class="monthly-pending">定金待协商 · ${amount(item.pending,item.code)} ${item.code}</span>`:''}
+     ${item.retained?`<span class="meta">保留定金 · ${amount(item.retained,item.code)} ${item.code}</span>`:''}
+    </span><span class="arrow" aria-hidden="true">›</span></button>`).join('')}</details>`
+ }
  function reportBody(result,previous){
   const {count,days,timed,minutes,currencies,unsettled}=result
-  const archived=result.cancelled?`<details class="monthly-review optional"><summary>已取消 · ${result.cancelled.length} 单</summary>
-   <p class="sub">取消的行程不计出勤、收入和支出合计。点开可看原账目。</p>
-   ${result.cancelled.map(item=>`<button type="button" class="record" data-do="invoice:${escapeText(item.id)}">
-    <span class="record-info"><strong>${escapeText(item.title)}</strong><span class="meta">${dayLabel(item.date)}${item.own?' · 个人花费 '+item.own+' '+item.code:''}</span></span>
-    <span class="arrow" aria-hidden="true">›</span></button>`).join('')}</details>`:''
   const remaining=[result.today?'今天还有 '+result.today+' 单未结束':'',result.future?result.future+' 单待出行':''].filter(Boolean).join('，')
   const waiting=remaining?`<p class="meta">${remaining}，暂不计入。</p>`:''
-  if(!count)return `<div class="monthly-empty">${icon('leaf',30)}<h3>这个月还没有过往行程</h3>${waiting}
-   <p class="sub">已结束或日期已过的行程会自动汇总在这里。</p></div>${archived}`
+  if(!count&&!result.cancelled)return `<div class="monthly-empty">${icon('leaf',30)}<h3>这个月还没有过往行程</h3>${waiting}
+   <p class="sub">已结束或日期已过的行程会自动汇总在这里。</p></div>`
   return `<div class="monthly-stats">
    <div><span>陪同记录</span><strong>${count} 单</strong><small>共 ${days} 天</small></div>
    <div><span>实际计费时长</span><strong>${timed?durationLabel(minutes):'暂无记录'}</strong><small>${timed?timed+' 单已确认':'仅统计已确认时长'}</small></div>
   </div>
-  <p class="meta">按当地日期汇总已结束或日期已过的行程。服务费含待收金额。</p>${waiting}
+  <p class="meta">按当地日期汇总已结束或日期已过的行程。服务费含待收金额。${result.cancelled?'取消后确认保留的定金计入原行程月份。':''}</p>${waiting}
   ${currencies.map(group=>currencySection(group,previous,result.balances[group.code])).join('')}
-  ${outstanding(unsettled)}${archived}
+  ${outstanding(unsettled)}${cancellations(result.cancelled)}
   <details class="monthly-note optional"><summary>月报怎么算？</summary>
-   <p class="sub">服务费含已确认的延长费和待收金额。定金、代客垫付不另计收入。每种币种单独汇总，扣除的只有个人支出。</p>
+   <p class="sub">按币种分别计算。服务费含已确认的延长费和待收金额，加上取消行程保留的定金，再扣除陪同期间的个人支出。抵扣的定金、退给客人的钱和代客垫付不另计收入。</p>
    <p class="sub">待收和待退按行程月份核对，包含双方约好的垫付。费用未确认或定金未处理时，先不合计这一单的尾款。</p>
    <p class="sub">每单记一次，同一天的多单合计一天。时长只统计按小时收费且已确认的分钟数。一口价和档期预留时间不计入时长。</p>
   </details>
-  <button type="button" class="secondary wide" id="monthlyCard">${icon('share')}生成不含金额的月度小卡</button>`
+  ${count?`<button type="button" class="secondary wide" id="monthlyCard">${icon('share')}生成不含金额的月度小卡</button>`:''}`
  }
 
  // 手机唤醒后只重算正在看的月份。旧小卡的出勤数可能已经变动，回到同月让用户重新核对。
@@ -137,12 +162,18 @@ const Monthly=(()=>{
   return sheet.querySelector('#monthlySelect')?.value||sheet.querySelector('#monthlyBack')?.dataset.month||''
  }
 
- function open(returnMonth,restoreCard=false){
+ function verified(){
+  const note=sheet.querySelector('#monthlyWarning')
+  if(note)note.remove()
+ }
+ function open(returnMonth,restoreCard=false,warning=''){
   if(!account){signInForHistory('bills');return}
+  const notice=warning?`<div class="tip amber sub" id="monthlyWarning" role="status">${escapeText(warning)}
+   <button type="button" class="text" data-do="monthlyRetry">重新核对</button></div>`:''
   const trips=db.trips.filter(t=>!isDemo(t.id))
   const current=today().slice(0,7)
   const months=[...new Set([current,...trips.map(t=>t.date.slice(0,7))])].sort().reverse()
-  modal('收入月报',`<div class="monthly-nav">
+  modal('收入月报',`${notice}<div class="monthly-nav">
    <button type="button" class="text" id="monthlyPrev">上月</button>
    <select aria-label="月报月份" id="monthlySelect"></select>
    <button type="button" class="text" id="monthlyNext">下月</button>
@@ -158,7 +189,10 @@ const Monthly=(()=>{
    prev.disabled=month<=months.at(-1)
    next.disabled=month>=months[0]
    get('#monthlyBody').innerHTML=reportBody(result,previous)
-   if(result.count)get('#monthlyCard').onclick=()=>card(result,()=>open(month))
+   if(result.count)get('#monthlyCard').onclick=()=>{
+    const message=warning&&sheet.querySelector('#monthlyWarning')?warning:''
+    card(result,()=>open(month,false,message))
+   }
    sheet.scrollTop=0
    return result
   }
@@ -199,8 +233,11 @@ const Monthly=(()=>{
   }
   image.onload=draw;image.onerror=draw;image.src='walk.webp'
  }
- return {open,activeMonth,summarize,shift}
+ return {open,activeMonth,verified,summarize,shift}
 })()
 
-function showMonthlyReport(){Monthly.open()}
+function showMonthlyReport(month=''){
+ if(!account)return signInForHistory('bills')
+ return verifyLedger('month',month)
+}
 if(typeof module!=='undefined')module.exports=Monthly

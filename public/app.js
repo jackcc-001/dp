@@ -242,7 +242,20 @@ function archive(kind){
  const all=Book.list(allowed(db.trips))
  const title=bills?'我的账单':'全部行程'
  const heading=`<div class="greet"><h1>${title}</h1>${bills?btn('monthly','收入月报','secondary','bill'):all.length?btn('startTrip','新建行程','primary','plus'):''}</div>`
+ // 访客仍需登录才能查看历史。只提供尚未处理的定金任务，不展开已归档的手帖。
+ const todo=!account&&bills?db.trips.filter(t=>t.cancelDeposit?.pending&&!isDemo(t.id)):[]
+ const deposits=todo.length?`<section class="card"><h2>取消后待处理的定金</h2>${todo.map(t=>
+  `<button type="button" class="record" data-do="cancelDeposit:${t.id}">
+   <span class="record-info"><strong>${escapeText(t.title)}</strong><span class="meta">${t.date} · ${money(pending(t),t)}</span></span>
+   <span class="tag amber">处理定金</span></button>`).join('')}</section>`:''
  if(!all.length){
+  if(deposits){get('#main').innerHTML=heading+deposits+guestGuard(kind);return}
+  if(!account&&bills&&db.trips.some(t=>t.cancelDeposit&&!isDemo(t.id))){
+   get('#main').innerHTML=`${heading}<section class="card no-records">${icon('check',32)}
+    <h2>取消后的定金已记录</h2><p>记录保存在此浏览器。登录后从「我的」导入，就能查看历史账单和收入月报。</p>
+    ${guestGuard(kind)}</section>`
+   return
+  }
   get('#main').innerHTML=`${heading}<section class="card no-records">${icon(bills?'bill':'route',32)}<h2>${bills?'还没有账单':'还没有行程'}</h2><p>${bills?'每段行程都有一张账单，服务费和定金可以稍后记。':'约好时间和地点后，就可以在这里记下行程。'}</p>${btn('startTrip','新建行程','primary','plus')}<div>${account?offerImport():guestGuard(kind)}</div></section>`
   return
  }
@@ -250,7 +263,7 @@ function archive(kind){
  if(!bills&&all.some(t=>t.cancelled))modes.push(['cancelled','已取消'])
  const months=[...new Set(all.map(row=>row.date.slice(0,7)))]
  if(!months.includes(state.month))state.month=''
- get('#main').innerHTML=`${heading}${bills?'':depositReminder()}
+ get('#main').innerHTML=`${heading}${bills?deposits:depositReminder()}
  <section class="archive card"><div class="archive-filters" aria-label="筛选${title}">${modes.map(([id,name])=>btn('filter:'+id,'<span>'+name+'</span>','filter',!account&&id==='past'?'lock':'',`aria-pressed="${state.mode===id}"`)).join('')}</div>
  <div class="archive-find"><input type="search" id="query" aria-label="搜索行程" placeholder="搜名称、地点或城市" maxlength="80" value="${escapeText(state.query)}">
  <select id="month" aria-label="按月筛选"><option value="">全部月份</option>${months.map(month=>`<option value="${month}" ${month===state.month?'selected':''}>${month}</option>`).join('')}</select></div>
@@ -262,10 +275,15 @@ function archive(kind){
    const group=t.date.slice(0,7)
    const caption=month===group?'':`<h2 class="month-title">${group.slice(0,4)} 年 ${Number(group.slice(5))} 月</h2>`
    month=group
-   if(t.cancelled)return caption+`<button class="record" data-do="${bills?'invoice':'open'}:${t.id}">
+   if(t.cancelled){
+    const result=t.cancelDeposit
+    const detail=result?.pending?'待处理定金 '+money(pending(t),t):result?.retained?'保留定金 '+money(result.retained,t):
+     result?.returned?'取消后退还 '+money(result.returned,t):t.deposit.returned?'已退定金 '+money(t.deposit.returned,t):'保留原记录'
+    return caption+`<button class="record" data-do="${bills?'invoice':'open'}:${t.id}">
     <span class="record-info"><strong>${escapeText(t.title)}</strong><span class="sub">${dayLabel(t.date)} · ${time(t.start)}</span>
-    <span class="meta">${t.deposit.returned?'已退定金 '+money(t.deposit.returned,t):'保留原记录'}</span></span>
-    <span class="tag">已取消</span><span class="arrow" aria-hidden="true">›</span></button>`
+    <span class="meta">${detail}</span></span>
+    <span class="tag${result?.pending?' amber':''}">${result?.pending?'已取消 · 待处理':'已取消'}</span><span class="arrow" aria-hidden="true">›</span></button>`
+   }
    const count=tasks(t).filter(row=>!row.done).length
    const pendingDeposit=pending(t)>0
    const amount=due(t)
@@ -301,14 +319,20 @@ function hero(t){
 }
 function cancelledView(t){
  const row=(name,amount)=>`<div class="ledger"><span>${escapeText(name)}</span><strong>${money(amount,t)}</strong></div>`
- const {deposit,expenses}=t
+ const {deposit,expenses,cancelDeposit:result}=t
  const fee=Book.totals(t).fee
  const logs=deposit.log.map(entry=>{
   const at=wall(t.region,entry.at)
   return row(dayKey(at)+' '+time(at.getUTCHours()*60+at.getUTCMinutes())+' · '+(entry.mode==='returned'?'退还定金':'抵扣服务费'),entry.amount)
  }).join('')
+ const outcome=!result?'':result.pending?
+  `<section class="card cancel-outcome owed"><h2>待处理定金 ${money(pending(t),t)}</h2>
+  <p class="sub">档期已释放。协商好后再记录，暂不计入收入。</p>${btn('cancelDeposit:'+t.id,'处理定金','primary wide')}</section>`:
+  `<section class="card cancel-outcome"><div class="row"><h2>取消后的定金</h2><span class="meta">${dayKey(wall(t.region,result.at))} 记录</span></div>
+  ${row('本次退还',result.returned)}${row('按约定保留',result.retained)}
+  <p class="sub">${result.retained?'保留金额单列在 '+t.date.slice(0,7)+' 的收入月报里。':'已退还剩余定金，没有新增收入。'}</p></section>`
  return `<div class="detailbar row">${btn('list','全部行程','text','route')}${btn('tab:bills','全部账单','text','bill')}</div>
- ${hero(t)}
+ ${hero(t)}${outcome}
  <div class="layout accounts"><section class="card"><h2>取消前的账目</h2><p class="sub">档期已释放，以下仅供核对。原报价不计入月报收入，取消不会自动收退款。</p>
  ${fee===null?'':row('原服务费（含延长）',fee)}
  ${t.billing==='hourly'&&t.hourlyRate!=null?row('原时薪',t.hourlyRate):''}
@@ -321,28 +345,31 @@ function cancelledView(t){
 
 function cancelTrip(t,fromEditor=false){
  if(t.done)return
- if(pending(t)){
-  modal('还有定金待处理',depositNote(t)+'<p class="meta">请核对定金记录后，再取消行程。</p>')
-  return
- }
- const {advanced}=Book.totals(t)
+ const {advanced,pending:balance}=Book.totals(t)
  const payments=[t.paid&&'普通收款 '+money(t.paid,t),t.deposit.applied&&'已抵定金 '+money(t.deposit.applied,t),advanced&&'垫付 '+money(advanced,t)].filter(Boolean)
  const review=payments.length?`<p class="tip amber">${payments.join(' · ')}。如有退款或报销，请先在本单账单里核对。</p>
   <label class="check"><input type="checkbox" required>已核对以上款项</label>`:''
- const note=account?'在历史行程和账单里仍可查到。':'访客记录留在本机，登录并确认导入后可查。'
+ const note=account?'原行程和账目会保留。':'原账留在本机，登录并确认导入后可回看。'
  form('取消这次行程？',`<p>${escapeText(t.title)} · ${dayLabel(t.date)} ${range(t)}</p>
-  <p class="sub">取消后会释放档期，原行程和收支将只读保留。${note}不会自动退款或通知客人。</p>${review}
-  ${fromEditor?activeTripButton(t,'deleteMistake','录错了？删除误录','text'):''}`,'取消并保留账目',()=>{
-   if(t!==trip()||t.done||pending(t))return '行程已变化，请重新打开核对。'
+  <p class="sub">取消后立即释放档期。${note}不会自动退款或通知客人。</p>
+  ${balance?QuickBill.cancelFields(t):''}${review}
+  ${fromEditor&&!balance?activeTripButton(t,'deleteMistake','录错了？删除误录','text'):''}`,'取消并保留账目',data=>{
+   if(t!==trip()||t.done||pending(t)!==balance)return '行程已变化，请重新打开核对。'
+   if(!account&&!storageOk)return '本机暂时无法保存，未取消行程。请先备份。'
+   if(balance){
+    try{t.cancelDeposit=QuickBill.decision(t,data)}catch(error){return error.message}
+   }
    t.cancelled=true
    t.done=true
    db.id=''
    filters=archiveState()
    day=t.date
    page='plan'
-   changed('已取消，档期已释放，账目已保留',true,'trip')
+   const message=t.cancelDeposit?.pending?'已释放档期，定金稍后到「账单」处理':'已取消，档期已释放，账目已保留'
+   changed(message,true,'trip')
    if(!account&&!storageOk){
     delete t.cancelled
+    delete t.cancelDeposit
     t.done=false
     db.id=t.id
     page='walk'
@@ -350,6 +377,24 @@ function cancelTrip(t,fromEditor=false){
     tell('取消未保存，已保留原行程。请检查本机存储。')
    }
   },btn('close','先不取消','plain'))
+ if(balance)QuickBill.wireCancel(t)
+}
+function resolveCancelledDeposit(t){
+ if(!t?.cancelled||!t.cancelDeposit?.pending)return
+ const previous=t.cancelDeposit
+ form('处理取消后的定金',`<p>${escapeText(t.title)} · ${t.date}</p>${QuickBill.cancelFields(t)}
+  <p class="meta">保留金额计入原行程月份的收入。取消前的收支记录不会更改。</p>`,'确认记录',data=>{
+   if(!db.trips.includes(t)||!t.cancelled||t.cancelDeposit!==previous)return '记录已变化，请重新打开核对。'
+   if(!account&&!storageOk)return '本机暂时无法保存，请先备份。'
+   try{t.cancelDeposit=QuickBill.decision(t,data)}catch(error){return error.message}
+   changed('已记录，退还 '+money(t.cancelDeposit.returned,t)+'，保留 '+money(t.cancelDeposit.retained,t),false,'bill')
+   if(!account&&!storageOk){
+    t.cancelDeposit=previous
+    render()
+    tell('本次未保存，定金仍待处理。请先备份。')
+   }
+  },btn('close','稍后处理','plain'))
+ QuickBill.wireCancel(t)
 }
 const tasks=t=>t.tasks||[]
 // 旧手帖以第一站作为碰面点，保留这个位置，避免把第一站路线误认为集合地点。
@@ -718,10 +763,10 @@ function depositReminder(exclude=''){
 function reviewDeposits(exclude){
  const rows=pastDeposits(exclude)
  const items=rows.map(t=>`<button type="button" class="record" data-do="invoice:${t.id}">
-  <span class="record-info"><strong>${escapeText(t.title)}</strong><span class="meta">${t.date} · ${planName(t.deposit.plan)}</span></span>
+  <span class="record-info"><strong>${escapeText(t.title)}</strong><span class="meta">${t.date} · ${t.cancelled?'已取消，定金待处理':planName(t.deposit.plan)}</span></span>
   <span class="tag amber">${money(pending(t),t)}</span><span class="arrow" aria-hidden="true">›</span>
  </button>`).join('')
- modal('待核对的定金',`<p class="sub">按当时的约定处理，已经退还或抵扣的部分也可以补记。</p>${items}`)
+ modal('待核对的定金',`<p class="sub">按实际情况记账，取消单可核对退还和保留金额。</p>${items}`)
 }
 function depositCard(t){
  const dep=t.deposit
@@ -1667,7 +1712,7 @@ async function action(command,tripId){
   return
  }
  if(key==='defaults'){defaultsEditor();return}
- if(key==='monthly'){showMonthlyReport();return}
+ if(key==='monthly'||key==='monthlyRetry')return showMonthlyReport(key==='monthlyRetry'?Monthly.activeMonth():'')
  if(key==='replyStart'){availability(undefined,'reply');return}
  if(key==='reuse'&&account&&t&&Book.isPast(t)&&!isDemo(t.id)){tripEditor(null,t);return}
  if(key==='favorites'){favoriteList();return}
@@ -1684,6 +1729,7 @@ async function action(command,tripId){
  if(key==='install'){HomeScreen.guide();return}
  if(key==='dismissInstall'){HomeScreen.dismiss();return}
  if(key==='reviewDeposits'&&account){reviewDeposits(arg);return}
+ if(key==='cancelDeposit'){resolveCancelledDeposit(db.trips.find(row=>row.id===arg));return}
  if(['account','login','register','logout','backup','import','move','legacyMove','legacyBackup','previousMove','previousBackup','readImport','retry','reload','region','feedback','myFeedback','guestPrivacy'].includes(key)){await accountAction(key);return}
  if(key==='setFee'){setFee(t);return}
  if(key==='editDeposit'){editDeposit(t);return}

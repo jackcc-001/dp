@@ -84,12 +84,15 @@ function instant(date,minutes,region){
   const advanced=sum(t.expenses.filter(row=>!row.own))
   const deposit=t.deposit||{}
   const received=minor(deposit.amount||0),applied=minor(deposit.applied||0),returned=minor(deposit.returned||0)
-  const pending=received-applied-returned
+  const resolution=t.cancelDeposit
+  const pending=received-applied-returned-minor(resolution?.returned||0)-minor(resolution?.retained||0)
+  if(resolution)return {pending:pending/scale,credit:0,fee:t.pricePending?null:fee/scale,advanced:advanced/scale,due:null}
   if(t.pricePending)return {pending:pending/scale,credit:0,fee:null,advanced:advanced/scale,due:null}
   const remaining=fee-minor(t.paid)-applied
   return {pending:pending/scale,credit:Math.max(0,Math.min(pending,remaining))/scale,fee:fee/scale,advanced:advanced/scale,due:(remaining+advanced)/scale}
  }
  function settle(t,mode,amount){
+  if(t.cancelled)throw Error('取消前的定金流水已归档。')
   const {pending,credit}=totals(t)
   const scale=10**digits(t.region.currency)
   if(!['applied','returned'].includes(mode)||!Number.isFinite(amount)||amount<=0||Math.round(amount*scale)/scale!==amount||amount>pending||(mode==='applied'&&amount>credit))throw Error('请核对定金余额和可抵扣的服务费。')
@@ -97,10 +100,30 @@ function instant(date,minutes,region){
   t.deposit.log.push({mode,amount,at:Date.now()})
  }
  function undo(t){
+  if(t.cancelled)throw Error('取消前的定金流水已归档。')
   const last=t.deposit.log.pop()
   if(!last)return
   const scale=10**digits(t.region.currency)
   t.deposit[last.mode]=Math.round((t.deposit[last.mode]-last.amount)*scale)/scale
+ }
+ // 只分配取消时尚未处理的部分。原有退还和抵扣流水保持原样。
+ function cancelDecision(t,choice,raw){
+  const {pending}=totals(t)
+  if(!pending||(t.cancelled?!t.cancelDeposit?.pending:t.done))throw Error('这笔定金已处理或行程已变化，请重新核对。')
+  if(choice==='later'&&!t.cancelled)return {pending:true}
+  const scale=10**digits(t.region.currency)
+  const balance=Math.round(pending*scale)
+  let refund
+  if(choice==='refund')refund=balance
+  else if(choice==='retain')refund=0
+  else if(choice==='partial'){
+   const amount=Number(raw)
+   refund=Math.round(amount*scale)
+   if(!Number.isFinite(amount)||refund/scale!==amount||refund<=0||refund>=balance){
+    throw Error('部分退还金额需大于 0、小于待处理定金，且符合本单币种精度。')
+   }
+  }else throw Error('请选择定金处理方式。')
+  return {returned:refund/scale,retained:(balance-refund)/scale,at:Date.now()}
  }
  function read(raw){
   function check(test){if(!test)throw Error('手帖格式或金额有误，请检查备份。')}
@@ -113,7 +136,7 @@ function instant(date,minutes,region){
    new Intl.DateTimeFormat('en',{timeZone:r.zone})
    return {city:r.city,zone:r.zone,currency:r.currency,map:r.map,lang:r.lang}
   }
-  check(raw&&(!raw.version||raw.version===3||raw.version==='3-cancelled'))
+  check(raw&&(!raw.version||raw.version===3||raw.version==='3-cancelled'||raw.version==='3-cancel-deposits'))
   const book=blank(region(raw.region||japan))
   if(raw.defaults!==undefined)book.defaults=checkDefaults(raw.defaults,book.region.currency)
   const ids=new Set()
@@ -215,11 +238,24 @@ function instant(date,minutes,region){
    }
    const ledger=totals(trip)
    check(trip.stops.length&&trip.people&&ledger.pending>=0&&(ledger.fee??0)>=deposit.applied&&trip.end+trip.extras.reduce((sum,r)=>sum+r.minutes,0)<1440)
-   // 取消单是保留原始收支的历史记录，不能隐藏未处理定金。
+   // 老归档必须已经结清。新归档必须显式标明待协商，或完整分配原余额，不能吞掉尾差。
+   if(t.cancelDeposit!==undefined){
+    const record=t.cancelDeposit
+    check(t.cancelled===true&&t.done===true&&ledger.pending>0&&record&&typeof record==='object'&&!Array.isArray(record))
+    if(record.pending===true){
+     check(Object.keys(record).length===1)
+     trip.cancelDeposit={pending:true}
+    }else{
+     check(Object.keys(record).length===3)
+     const returned=amount(record.returned),retained=amount(record.retained)
+     check(Math.round(returned*scale)+Math.round(retained*scale)===Math.round(ledger.pending*scale))
+     trip.cancelDeposit={returned,retained,at:integer(record.at,8640000000000000)}
+    }
+   }
    if(t.cancelled!==undefined){
     check(typeof t.cancelled==='boolean')
     if(t.cancelled){
-     check(t.done===true&&ledger.pending===0)
+     check(t.done===true&&(ledger.pending===0||trip.cancelDeposit))
      trip.cancelled=true
     }
    }
@@ -247,7 +283,8 @@ function instant(date,minutes,region){
   const key=query.trim().toLowerCase()
   return rows.filter(t=>{
    if(t.id==='sample'||(month&&!t.date.startsWith(month)))return false
-   if(mode==='cancelled'&&!t.cancelled||t.cancelled&&['due','paid','upcoming'].includes(mode))return false
+   if(mode==='cancelled'&&!t.cancelled||t.cancelled&&['paid','upcoming'].includes(mode))return false
+   if(mode==='due'&&t.cancelled&&!t.cancelDeposit?.pending)return false
    if(mode==='past'&&!isPast(t,now)||mode==='upcoming'&&isPast(t,now))return false
    if(mode==='due'&&state(t)==='paid'||mode==='paid'&&state(t)!=='paid')return false
    if(!key)return true
@@ -322,7 +359,7 @@ function instant(date,minutes,region){
    moments:[when,'可以约'+kind+'。'+invite,quote,terms].filter(Boolean).join('\n')
   }
  }
- return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,workDefaults,checkDefaults,tripDraft,favoriteKey,categories,placeTags}
+ return {visible,captions,routeProgress,tripPhase,list,isPast,state,wall,instant,places,china,japan,currencies,zones,blank,read,digits,pricing,currencyLocked,totals,settle,undo,cancelDecision,workDefaults,checkDefaults,tripDraft,favoriteKey,categories,placeTags}
 })()
 if(typeof module!=='undefined')module.exports=Book
 

@@ -12,3 +12,23 @@
 .farewell-bill .sub{margin-top:5px;font-size:.82rem;color:#785222}
 .farewell-cancel{min-height:44px;margin-top:10px;font-size:.87rem}
 @media(max-width:370px){.pair>[data-do="finishNow"]{flex:1.4}}
+.cancel-funds{margin:0;border:0;padding:10px 13px 12px;min-inline-size:0;border-radius:16px;background:#f2f7f3}
+.cancel-funds legend{float:left;width:100%;padding:0;font-weight:600}
+.cancel-funds .meta{clear:both}
+.cancel-options{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:10px 0}
+.cancel-options label{position:relative}
+.cancel-options label:last-child:nth-child(odd){grid-column:1/-1}
+.cancel-options input{position:absolute;inset:0;opacity:0;min-height:0;height:100%;margin:0;cursor:pointer}
+.cancel-options span{background:white;border:1px solid var(--edge);border-radius:12px;padding:10px 2px;text-align:center;min-height:44px}
+.cancel-options input:checked+span{background:var(--green);border-color:var(--green);color:white}
+.cancel-options input:focus-visible+span{outline:3px solid #cd8333;outline-offset:2px}
+.cancel-options input:disabled+span{opacity:.45}
+.cancel-funds .check{margin-top:6px}
+.cancel-funds .check input{flex:none}
+#refundPart{margin-bottom:8px}
+#refundPart input{background:white}
+#cancelPreview{font-variant-numeric:tabular-nums;color:#355c50}
+.cancel-outcome{margin-top:14px}
+.cancel-outcome .row{flex-wrap:wrap;gap:6px}
+.cancel-outcome .ledger{flex-wrap:wrap}
+.cancel-outcome .wide{margin-top:8px}

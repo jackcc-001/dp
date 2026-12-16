@@ -99,19 +99,21 @@ test('改版后旧 HTML 仍被缓存时不循环跳转，成功加载时移除�
  }
 })
 
-test('新版会话、重新登录、唤醒和保存分别声明可读取取消单',async()=>{
+test('新版会话、重新登录、唤醒和保存分别声明能读取取消单和取消后的定金',async()=>{
  const calls=[]
  const state={
   window:{addEventListener(){}},document:{documentElement:{dataset:{server:'1'}},addEventListener(){}},
   AbortSignal,fetch:async(url,options)=>{
-   calls.push([url,new Headers(options.headers).get('X-Walkbook-Cancellations')])
+   const headers=new Headers(options.headers)
+   calls.push([url,headers.get('X-Walkbook-Cancellations'),headers.get('X-Walkbook-Cancel-Deposits')])
    return {ok:true,json:async()=>({})}
   }
  }
  const api=runInNewContext(readFileSync(join(__dirname,'../public/account.js'),'utf8')+'\napi',state)
  for(const path of ['session','revision','login','register','book','activity']){
   await api(path,['session','revision'].includes(path)?undefined:{})
-  assert.deepEqual(calls.at(-1),['/api/'+path,path==='activity'?null:'1'])
+  const flag=path==='activity'?null:'1'
+  assert.deepEqual(calls.at(-1),['/api/'+path,flag,flag])
  }
 })
 
@@ -470,7 +472,7 @@ function openReport(state){
  })
  state.get('#monthlyImage').getContext=()=>({})
  runInContext(readFileSync(join(__dirname,'../public/monthly.js'),'utf8'),state)
- state.showMonthlyReport()
+ runInContext('Monthly.open()',state)
  state.get('#monthlyPrev').onclick()
  return usage
 }

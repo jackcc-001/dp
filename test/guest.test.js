@@ -19,8 +19,11 @@ function browser(){
  }
  function page(signedIn=false){
   const events={},ui={nodes:{},downloads:[],locked:0}
+  const sheet={open:false,querySelector:()=>null,close(){this.open=false}}
+  const stored={account:'testing',revision:0,complete:true,book:Book.blank()}
   return runInNewContext(source+`
    account=signedIn?'testing':''
+   completeBook=signedIn
    db=account?Book.blank():guestBook()
    function changed(){save()}
    ;({recordUse,clearOldGuestDay,guestDayKey,guestOptOut,save,localStorageAvailable,status,
@@ -28,16 +31,22 @@ function browser(){
      get unsaved(){return dirty},reread(){db=guestBook()}})`,{
    Book,crypto,localStorage,AbortSignal,navigator:{},signedIn,initial:Book.blank,ui,events,
    window:{addEventListener:(key,fn)=>events[key]=fn},
-   document:{documentElement:{dataset:{server:'1',version:'8.2.1'}},addEventListener(){},createElement:()=>({click(){}})},
+   document:{documentElement:{dataset:{server:'1',version:'8.2.1'}},addEventListener(){},createElement:()=>({click(){ui.filename=this.download}})},
    today:(region=Book.japan)=>Book.wall(region,now).toISOString().slice(0,10),
    get:key=>ui.nodes[key]??={},btn:(key,label)=>key+' '+label,escapeText:String,HomeScreen:{available:()=>false},
-   sheet:{querySelector:()=>null,close(){}},tell:msg=>{ui.notice=msg},signInForHistory:()=>ui.locked++,
+   sheet,tell:msg=>{ui.notice=msg},signInForHistory:()=>ui.locked++,
    confirmAction:(title,description,label,ok)=>{ui.prompt=description;ui.ok=ok},
-   modal:(title,body)=>{ui.modal=title+body},page:'welcome',day:'',trip:()=>null,startPage:()=>'welcome',demoId:()=>false,
+   modal:(title,body)=>{sheet.open=true;ui.modal=title+body},page:'welcome',day:'',trip:()=>null,startPage:()=>'welcome',demoId:()=>false,
    Blob,URL:{createObjectURL:blob=>ui.downloads.push(blob)},setTimeout(){},
    fetch:async(url,options)=>{
-    requests.push({url,body:JSON.parse(options.body)})
+    const body=options.body&&JSON.parse(options.body)
+    requests.push({url,body})
     if(!online)throw Error('offline')
+    if(url==='/api/book'){
+     stored.book=Book.read(body.book)
+     return {ok:true,json:async()=>({revision:++stored.revision})}
+    }
+    if(url==='/api/session')return {ok:true,json:async()=>structuredClone(stored)}
     return {ok:true,json:async()=>({ok:true})}
    }
   })
@@ -119,6 +128,8 @@ const oldKey='tokyo-techo-1',newKey='tokyo-techo-2',placeKey='tokyo-techo-3'
 const profileKey='tokyo-techo-card-profile'
 const cancelledKey='tokyo-techo-cancelled'
 const duplicateKey='tokyo-techo-cancelled-originals'
+const depositsKey='tokyo-techo-cancel-deposits'
+const depositOriginalsKey='tokyo-techo-cancel-deposit-originals'
 const offer={kind:'拍照陪同 · 城市散步',terms:'提前一天约好地点',showPrice:true,showMinimum:true}
 const place={id:'garden',city:'东京',title:'庭园',note:'东门见'}
 const placeText={address:'公园路 1 号',category:'景点',tags:['适合拍照','有座位'],pin:true}
@@ -137,13 +148,145 @@ function cancelledTrip(id){
   deposit:{amount:100,plan:'returned',applied:0,returned:100,log:[{at:1,mode:'returned',amount:100}]},
   expenses:[{label:'车票',money:20,own:true}]}
 }
+function depositCancellation(id,decision={pending:true}){
+ return {...booking(id),cancelled:true,done:true,cancelDeposit:decision}
+}
+
+test('待协商和部分保留的访客取消单隔离保存，旧页改主记录后仍能确认导入和备份重开',async()=>{
+ const b=browser(),guest=b.page()
+ const pending=depositCancellation('waiting')
+ const settled=depositCancellation('resolved',{returned:5.5,retained:14.5,at:101})
+ guest.book.trips.push(booking('active'),pending,settled,cancelledTrip('old'))
+ guest.save()
+ assert.equal(guest.unsaved,false)
+ const raw=JSON.parse(b.storage.get(newKey)),old=JSON.parse(b.storage.get(cancelledKey))
+ assert.deepEqual(raw.trips.map(t=>t.id),['active'])
+ assert.deepEqual(old,[cancelledTrip('old')])
+ assert.deepEqual(JSON.parse(b.storage.get(depositsKey)),[pending,settled])
+ raw.trips[0].paid=83
+ b.storage.set(newKey,JSON.stringify(raw))
+ const fresh=b.page(),before=structuredClone(fresh.book)
+ assert.equal(before.trips[0].paid,83)
+ assert.deepEqual(before.trips.map(t=>t.id),['active','old','waiting','resolved'])
+ assert.equal(Book.totals(before.trips[2]).pending,20)
+ assert.equal(Book.totals(before.trips[3]).pending,0)
+ assert.deepEqual(before.trips[3].cancelDeposit,settled.cancelDeposit)
+ assert.equal(before.trips[3].deposit.applied,80)
+ await fresh.action('backup')
+ assert.equal(fresh.ui.locked,1)
+ const account=b.page(true),storage=new Map(b.storage)
+ await account.action('move')
+ assert.match(account.ui.prompt,/4 条行程/)
+ assert.equal(b.requests.length,0)
+ account.ui.ok()
+ assert.equal(b.requests[0].body.cancellations,1)
+ assert.deepEqual(b.requests[0].body.book,before)
+ assert.deepEqual(b.storage,storage)
+ await account.action('backup')
+ const file=account.ui.downloads[0]
+ assert.match(account.ui.filename,/需V3\.7\.0/)
+ assert.equal(JSON.parse(await file.text()).version,'3-cancel-deposits')
+ const target=browser(),restored=target.page(true)
+ restored.ui.nodes['#file']={files:[file]}
+ await restored.action('readImport')
+ assert.equal(target.requests.length,0)
+ restored.ui.ok()
+ assert.deepEqual(target.requests[0].body.book,before)
+})
+
+test('旧页反复导入同号备份再取消，以含定金的新归档为准，两版原件留存不串键',async()=>{
+ const b=browser(),archived=depositCancellation('same',{returned:10,retained:10,at:88})
+ const original=booking('same'),old=cancelledTrip('same')
+ b.storage.set(depositsKey,JSON.stringify([archived]))
+ for(const legacy of [null,old]){
+  b.storage.set(newKey,oldBook(booking('active'),original))
+  if(legacy)b.storage.set(cancelledKey,JSON.stringify([legacy]))
+  const guest=b.page()
+  assert.equal(guest.warning,'')
+  assert.deepEqual(Array.from(guest.book.trips,t=>t.id),['active','same'])
+  assert.equal(guest.book.trips[1].cancelDeposit.retained,10)
+  guest.save()
+  assert.deepEqual(JSON.parse(b.storage.get(newKey)).trips.map(t=>t.id),['active'])
+  assert.deepEqual(JSON.parse(b.storage.get(depositOriginalsKey)),[original])
+  assert.equal(b.storage.has(duplicateKey),false)
+  assert.equal(b.storage.get(cancelledKey),legacy?JSON.stringify([old]):undefined)
+ }
+ const account=b.page(true)
+ await account.action('account')
+ account.ui.nodes['#duplicateBackup'].onclick()
+ const copy=JSON.parse(await account.ui.downloads[0].text())
+ assert.equal(copy.version,'review-only')
+ assert.deepEqual(copy.trips,[original,old])
+ await account.action('move')
+ assert.equal(b.requests.length,0)
+ account.ui.ok()
+ assert.deepEqual(b.requests[0].body.book.trips,Book.read(JSON.parse(oldBook(booking('active'),archived))).trips)
+})
+
+test('新版归档和同号原件写盘失败时回退，其他页只改定金也不能覆盖或按旧预览导入',async()=>{
+ for(const blocked of [depositsKey,depositOriginalsKey,newKey]){
+  const b=browser(),first=depositCancellation('one')
+  b.storage.set(depositsKey,JSON.stringify([first]))
+  b.storage.set(newKey,oldBook(booking('one'),booking('two')))
+  const guest=b.page(),before=new Map(b.storage),write=b.localStorage.setItem
+  b.localStorage.setItem=(key,value)=>{if(key===blocked)throw Error('quota');write(key,value)}
+  guest.book.trips[0]=depositCancellation('two')
+  guest.save('trip')
+  assert.match(guest.warning,/保存失败/)
+  assert.deepEqual(b.storage,before)
+  b.localStorage.setItem=write
+  guest.save()
+  assert.equal(guest.warning,'')
+  const stale=b.page(),account=b.page(true)
+  await account.action('move')
+  const other=b.page(),raw=b.storage.get(newKey)
+  other.book.trips[0].cancelDeposit={returned:0,retained:20,at:50}
+  other.save()
+  assert.equal(other.warning,'')
+  assert.equal(b.storage.get(newKey),raw)
+  assert.equal(b.page().book.trips[0].cancelDeposit.retained,20)
+  const updated=new Map(b.storage)
+  assert.match(account.ui.ok(),/已变化/)
+  stale.save()
+  assert.match(stale.warning,/另一页/)
+  assert.deepEqual(b.storage,updated)
+  assert.equal(b.requests.length,0)
+  b.storage.set(blocked,'{')
+  const broken=b.page()
+  broken.save()
+  assert.match(broken.warning,/无法读取/)
+  assert.equal(b.storage.get(blocked),'{')
+ }
+})
+
+test('访客导出前只读核对同一浏览器的修改，其他页取消后不能再导出旧的出行单',async()=>{
+ const b=browser(),first=b.page()
+ first.book.trips.push(booking('future'))
+ first.save()
+ const other=b.page()
+ other.book.trips[0].paid=150
+ other.save()
+ const saved=new Map(b.storage)
+ await first.action('backup')
+ assert.equal(JSON.parse(await first.ui.downloads[0].text()).trips[0].paid,150)
+ assert.deepEqual(b.storage,saved)
+ assert.equal(first.book.trips[0].paid,80)
+ other.book.trips[0]=depositCancellation('future')
+ other.save()
+ await first.action('backup')
+ assert.equal(first.ui.locked,1)
+ assert.equal(first.ui.downloads.length,1)
+ assert.equal(b.requests.length,0)
+})
 
 test('含取消单的新版备份避免旧页面误读为已结束，新旧文件均可还原原账',async()=>{
  const sender=browser().page(true)
  sender.book.trips.push(booking('normal'))
+ sender.save()
  await sender.action('backup')
  assert.equal(JSON.parse(await sender.ui.downloads[0].text()).version,3)
  sender.book.trips.push(cancelledTrip('archived'))
+ sender.save()
  await sender.action('backup')
  assert.equal(sender.book.version,3)
  const file=JSON.parse(await sender.ui.downloads[1].text())
