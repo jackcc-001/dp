@@ -603,13 +603,19 @@ function releasePreview(){
 function pictureControls(hd=false){
  const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
  const android=hd&&/Android/i.test(navigator.userAgent)
- const download=btn('savePng',apple?'下载文件':hd?'下载高清图':'下载 PNG',apple?'plain':'primary','download','disabled')
+ const canPick=android&&typeof window.showSaveFilePicker==='function'
+ const remember=android&&typeof window.showDirectoryPicker==='function'&&typeof CardFolder!=='undefined'
  const share=btn('sharePng',apple?'存到相册':android?'分享原图':'系统分享',apple?'primary':'secondary','share','hidden')
- const picker=android&&typeof window.showSaveFilePicker==='function'?
-  `<div class="picture-location">${btn('pickPng','选择保存位置','text','','disabled')}<small>可选本机的「图片」文件夹</small></div>`:''
  const note='<p class="meta" role="status">正在生成图片…</p>'
+ if(remember||canPick){
+  const save=btn(remember?'folderSave':'pickPng','保存高清图','primary','download','disabled')
+  const normal=btn('savePng','普通下载','text','','disabled')
+  const more=remember?CardFolder.options(canPick,normal):`<div class="picture-location">${normal}</div>`
+  return `<div class="picture-tools picture-android"><div class="pair">${save+share}</div>${note+more}</div>`
+ }
+ const download=btn('savePng',apple?'下载文件':hd?'下载高清图':'下载 PNG',apple?'plain':'primary','download','disabled')
  const actions=`<div class="pair">${apple?share+download:download+share}</div>`
- return `<div class="picture-tools${apple?' picture-ios':android?' picture-android':''}">${apple||android?actions+note+picker:note+actions}</div>`
+ return `<div class="picture-tools${apple?' picture-ios':android?' picture-android':''}">${apple||android?actions+note:note+actions}</div>`
 }
 function downloadPicture(controls,blob,filename){
  // 换背景和关弹层会释放预览地址。给浏览器独立的下载地址，留出接手文件的时间。
@@ -623,10 +629,20 @@ function downloadPicture(controls,blob,filename){
   setTimeout(()=>URL.revokeObjectURL(url),60000)
  }
 }
+async function writePictureFile(file,blob){
+ const stream=await file.createWritable()
+ try{
+  await stream.write(blob)
+  await stream.close()
+ }catch(error){
+  try{await stream.abort()}catch{}
+  throw error
+ }
+}
 async function pickPicture(pick,hint,blob,filename){
  if(pick.disabled)return
  pick.disabled=true
- let file,stream
+ let file
  try{
   // 只在点按时请求用户指定的文件。pictures 是建议的起始位置，系统可能另选目录。
   file=await window.showSaveFilePicker({
@@ -634,13 +650,10 @@ async function pickPicture(pick,hint,blob,filename){
    types:[{description:'PNG 图片',accept:{'image/png':['.png']}}]
   })
   hint.textContent='正在写入图片…'
-  stream=await file.createWritable()
-  await stream.write(blob)
-  await stream.close()
+  await writePictureFile(file,blob)
   hint.textContent='已保存到所选位置，可在文件管理中查看「'+file.name+'」。'
  }catch(error){
-  if(stream)try{await stream.abort()}catch{}
-  if(file||error?.name!=='AbortError')hint.textContent='无法保存到所选位置，请点「下载高清图」或长按下图。'
+  if(file||error?.name!=='AbortError')hint.textContent='无法保存到所选位置，请试试「普通下载」或长按下图。'
  }finally{pick.disabled=false}
 }
 function presentPicture(canvas,filename,feature,retry){
@@ -652,6 +665,7 @@ function presentPicture(canvas,filename,feature,retry){
  const hint=controls.querySelector('.meta')
  const download=controls.querySelector('[data-do=savePng]')
  const pick=controls.querySelector('[data-do=pickPng]')
+ const folder=android&&controls.querySelector('.card-folder')
  const share=controls.querySelector('[data-do=sharePng]')
  canvas.toBlob(blob=>{
   if(!canvas.isConnected||!sheet.open)return
@@ -672,7 +686,8 @@ function presentPicture(canvas,filename,feature,retry){
   if(feature==='poster')canvas.width=canvas.height=0
   const longPress=apple?'长按下图，选「保存图片」或「添加到照片」。':
    android?'长按下图，选择「下载图片」。':'长按上图，选择「保存图片」或「下载图片」。'
-  hint.textContent=android?'相册里找不到？请查看「下载」文件夹。':longPress
+  hint.textContent=folder?'正在读取保存位置…':android&&pick?'确认保存位置即可，无需新建文件夹。':
+   android?'相册里找不到？请查看「下载」文件夹。':longPress
   recordUse(feature)
   download.disabled=false
   download.onclick=()=>{
@@ -687,6 +702,7 @@ function presentPicture(canvas,filename,feature,retry){
    pick.disabled=false
    pick.onclick=()=>pickPicture(pick,hint,blob,filename)
   }
+  if(folder)CardFolder.bind(controls,blob,filename)
   if(!navigator.canShare||!navigator.share||typeof File!=='function')return
   // 预先准备好单张 PNG。点击时立即调起系统菜单，不附带网址、标题或配文。
   let files
@@ -700,7 +716,7 @@ function presentPicture(canvas,filename,feature,retry){
   share.onclick=async()=>{
    if(share.disabled)return
    share.disabled=true
-   hint.textContent=guide
+   if(!folder)hint.textContent=guide
    try{await navigator.share({files})}
    catch(error){if(error?.name!=='AbortError')hint.textContent='当前浏览器无法分享图片。'+longPress}
    finally{share.disabled=false}
@@ -1687,7 +1703,8 @@ function poster(data){
  const picture=get('#posterPicture'),notice=get('#posterNotice'),size=get('#posterSize')
  const buttons=sheet.querySelectorAll('[data-scene]')
  picture.addEventListener('click',event=>{
-  if(!event.target.closest('.picture-tools button'))return
+  const button=event.target.closest('.picture-tools button')
+  if(!button||button.dataset.do==='folderForget')return
   const issue=Availability.check(db,availabilityEntries(),data.slots)
   if(issue){event.stopPropagation();picture.querySelector('.meta').textContent=issue}
  },true)

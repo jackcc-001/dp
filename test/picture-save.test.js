@@ -190,7 +190,7 @@ test('安卓选择位置由点按触发，建议图片目录，只写本张原�
   return {name:'另命名.png',createWritable:()=>({write:blob=>{data=blob},close:()=>close})}
  }}
  const view=picture({userAgent:'Android Chrome',share:undefined},'东京/京都.png','poster',window)
- assert.match(view.html,/选择保存位置/)
+ assert.match(view.html,/pickPng 保存高清图 primary.*普通下载/)
  assert.equal(view.pick.disabled,true)
  view.canvas.finish()
  assert.equal(calls.length,0)
@@ -211,7 +211,7 @@ test('安卓选择位置由点按触发，建议图片目录，只写本张原�
  assert.doesNotMatch(view.hint.textContent,/已存入相册/)
  assert.deepEqual(view.downloads,[])
  for(const userAgent of ['iPhone','Macintosh Safari']){
-  assert.doesNotMatch(picture({userAgent},'卡片.png','poster',window).html,/选择保存位置/)
+  assert.doesNotMatch(picture({userAgent},'卡片.png','poster',window).html,/pickPng/)
  }
 })
 
@@ -233,7 +233,7 @@ test('取消选择、拒绝写入和关闭文件失败都不误报成功，不�
   assert.equal(view.download.disabled,false)
   assert.equal(aborts,['write','close'].includes(step)?1:0)
   if(step==='cancel')assert.equal(view.hint.textContent,guide)
-  else assert.match(view.hint.textContent,/无法保存.*下载高清图/)
+  else assert.match(view.hint.textContent,/无法保存.*普通下载/)
   assert.doesNotMatch(view.hint.textContent,/已保存|已存入/)
   assert.deepEqual(view.downloads,[])
   assert.deepEqual(view.calls,[])

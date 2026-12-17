@@ -126,14 +126,17 @@ test('从档期回复进入常用设置优先显示时间，调整后保留原�
  const db=Book.blank({...Book.japan,currency:'CNY'})
  Object.assign(db.defaults,{hourlyRate:120,deposit:200,plan:'applied'})
  let html,submit,closed,returned
+ const minimum={validity:{valid:true},get valueAsNumber(){return Number(this.value)}}
+ const node={elements:{minMinutes:minimum},querySelector:()=>({})}
  const editor=runInNewContext(organizer+'\n;defaultsEditor',{
   Book,db,form:(name,body,label,save)=>{html=body;submit=save},
-  sheet:{querySelector:()=>({}),addEventListener:(event,handler)=>{closed=handler}},
+  sheet:{querySelector:()=>node,addEventListener:(event,handler)=>{closed=handler}},
   regionFields:()=>'',pricingFields:()=>'',amountField:()=>'',depositPlan:()=>'',timing:()=>'',field:()=>'',
-  wireRegion(){},wirePricing(){},changed(){},min:Number,
+  wireRegion(){},wirePricing(){},changed(){},min:Number,durationLabel:String,
   priceFrom:data=>Book.pricing('hourly',data.currency,Number(data.hourlyRate)),regionFrom:()=>db.region
  })
  editor()
+ assert.equal(minimum.value,'180')
  assert.ok(html.indexOf('收费和定金')<html.indexOf('通常可接单的时间'))
  editor(saved=>{returned=saved})
  assert.ok(html.indexOf('通常可接单的时间')<html.indexOf('收费和定金'))
@@ -142,6 +145,8 @@ test('从档期回复进入常用设置优先显示时间，调整后保留原�
  closed()
  assert.equal(returned,true)
  assert.deepEqual(db.defaults,{...old,start:540,end:1140,minMinutes:90,buffer:15})
+ editor()
+ assert.equal(minimum.value,'90')
  const slots=require('../public/availability').suggest(db,[],'2027-01-14',Date.parse('2027-01-10'))
  assert.deepEqual(slots,[{date:'2027-01-14',start:540,end:1140}])
 })

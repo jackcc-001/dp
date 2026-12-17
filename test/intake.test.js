@@ -162,10 +162,12 @@ test('从日历回复时显示当天全部空档，约满改为下个可约日�
  assert.match(choices.innerHTML,/2月3日[\s\S]*10:00 – 18:00/)
 })
 
-test('档期里的制卡、回复和两处常用设置共用起约时长，保存后返回或重开都一致',async()=>{
+function minimumEditor(){
  const organizer=readFileSync(require.resolve('../public/organizer.js'),'utf8')
  let fields,submit,closed
- const node={elements:{include:{}},classList:{add(){}},querySelector:()=>({}),querySelectorAll:()=>[]}
+ const hint={},minimum={value:'120',validity:{valid:true},get valueAsNumber(){return Number(this.value)}}
+ const node={elements:{include:{},minMinutes:minimum},classList:{add(){}},
+  querySelector:key=>key==='#minimumHint'?hint:{},querySelectorAll:()=>[]}
  const nodes={'#sheet':{querySelector:()=>node,addEventListener:(event,fn)=>{closed=fn}},
   '#slotChoices':{querySelectorAll:()=>[]}}
  const state={
@@ -175,19 +177,32 @@ test('档期里的制卡、回复和两处常用设置共用起约时长，保�
  }
  const open=runInNewContext(organizer+'\n'+browserCode+`
   form=capture
-  wireServices=wireProfile=wirePricing=wireRegion=changed=()=>{}
+  wireServices=wirePricing=wireRegion=changed=()=>{}
+  wireProfile=()=>()=>''
   page='plan';day='2099-02-02'
   ;action`,state)
- function checkPicker(duration){
-  assert.ok(fields.includes('至少 '+duration))
+ function checkPicker(duration,profile=false){
+  if(!profile)assert.ok(fields.includes('至少 '+duration))
   assert.ok(fields.includes('注明 '+duration+'起约'))
  }
+ function checkSettings(minutes,duration){
+  assert.equal(fields.match(/name="minMinutes"[^>]*value="(\d+)"/)?.[1],String(minutes))
+  assert.match(fields,/name="minMinutes"[^>]*autocomplete="off"[^>]*aria-describedby="minimumHint"/)
+  assert.equal(minimum.value,String(minutes))
+  assert.equal(hint.textContent,duration+'起约 · 可约卡和档期回复共用')
+ }
+ return {state,nodes,open,checkPicker,checkSettings,minimum,hint,
+  fields:()=>fields,submit:data=>submit(data),closed:()=>closed()}
+}
+
+test('档期里的制卡、回复和两处常用设置共用起约时长，保存后返回或重开都一致',async()=>{
+ const {state,nodes,open,checkPicker,checkSettings,submit,closed}=minimumEditor()
  async function checkBoth(minutes,duration){
   for(const route of ['available','replyStart']){
    await open(route)
    checkPicker(duration)
    nodes['#slotPrefs'].onclick()
-   assert.equal(fields.match(/name="minMinutes"[^>]*value="(\d+)"/)?.[1],String(minutes))
+   checkSettings(minutes,duration)
    closed()
    checkPicker(duration)
   }
@@ -203,6 +218,49 @@ test('档期里的制卡、回复和两处常用设置共用起约时长，保�
  checkPicker('3 小时')
  state.db=Book.read(JSON.parse(JSON.stringify(state.db)))
  await checkBoth(180,'3 小时')
+})
+
+test('从制卡和我的信息点修改常用报价，实时核对起约时间，旧手帖只在本人保存后改变',async()=>{
+ const {state,nodes,open,fields,checkPicker,checkSettings,minimum,hint,submit,closed}=minimumEditor()
+ Object.assign(state.db.defaults,{hourlyRate:3000,minMinutes:120})
+ await open('available')
+ checkPicker('2 小时')
+ assert.match(fields(),/修改常用报价/)
+ nodes['#offerPrefs'].onclick()
+ checkSettings(120,'2 小时')
+ minimum.value='95'
+ minimum.oninput()
+ assert.equal(minimum.value,'95')
+ assert.equal(hint.textContent,'1 小时 35 分钟起约 · 可约卡和档期回复共用')
+ minimum.value=''
+ minimum.validity.valid=false
+ minimum.oninput()
+ assert.doesNotMatch(hint.textContent,/起约|NaN/)
+ assert.equal(state.db.defaults.minMinutes,120)
+ closed()
+ checkPicker('2 小时')
+ minimum.validity.valid=true
+ nodes['#offerPrefs'].onclick()
+ checkSettings(120,'2 小时')
+ minimum.value='180'
+ minimum.oninput()
+ assert.equal(state.db.defaults.minMinutes,120)
+ assert.equal(submit({...state.db.region,billing:'hourly',hourlyRate:'3000',depositPlan:'returned',
+  start:'10:00',end:'18:00',minMinutes:minimum.value,buffer:'0'}),undefined)
+ closed()
+ checkPicker('3 小时')
+ state.db=Book.read(JSON.parse(JSON.stringify(state.db)))
+ assert.equal(state.db.defaults.hourlyRate,3000)
+ for(const route of ['profile','available','replyStart']){
+  await open(route)
+  checkPicker('3 小时',route==='profile')
+  // 模拟浏览器保留着上次的 120。每个入口只在打开时从当前手帖取值。
+  minimum.value='120'
+  nodes[route==='replyStart'?'#slotPrefs':'#offerPrefs'].onclick()
+  checkSettings(180,'3 小时')
+  closed()
+  checkPicker('3 小时',route==='profile')
+ }
 })
 
 test('手选短时段时不能同时声明更长的起约时间，取消本次声明后可以继续',()=>{
