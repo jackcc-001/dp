@@ -5,7 +5,7 @@ const CardFolder=(()=>{
  function options(canPick,normal){
   return `<details class="card-folder">
    <summary>其他保存方式</summary>
-   <p>手帖只新增可约卡。想跳过文件夹授权，可用普通下载。</p>
+   <p>选「普通下载」会记住这个选择，以后无需授权文件夹。</p>
    <div class="pair">${btn('folderChoose','更换并保存','secondary','','hidden disabled')}
     ${canPick?btn('pickPng','仅这次另存','plain','','disabled'):''}</div>
    <div class="pair">${normal}${btn('folderForget','忘记文件夹','text','','hidden')}</div>
@@ -16,6 +16,25 @@ const CardFolder=(()=>{
   const data=new TextEncoder().encode('walkbook-card-folder/'+owner)
   const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',data))
   return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+ }
+ // 不把偏好放进旧版会当成目录句柄的记录。存储被限制时，同一页面内仍可沿用。
+ const temporary=new Map()
+ function prefersDownload(owner,key){
+  if(temporary.has(owner))return temporary.get(owner)
+  try{return !!key&&localStorage.getItem('walkbook-card-download/'+key)==='1'}
+  catch{return false}
+ }
+ function rememberDownload(owner,key,value){
+  try{
+   if(!key)throw Error()
+   if(value)localStorage.setItem('walkbook-card-download/'+key,'1')
+   else localStorage.removeItem('walkbook-card-download/'+key)
+   temporary.delete(owner)
+   return true
+  }catch{
+   temporary.set(owner,value)
+   return false
+  }
  }
  // 独立于手帖和收藏照片。只存句柄和用于识别其他页面更改的随机标记。
  async function store(key,operation='get',entry){
@@ -50,41 +69,86 @@ const CardFolder=(()=>{
  async function bind(controls,blob,filename){
   const panel=controls.querySelector('.card-folder'),hint=controls.querySelector('.meta')
   const button=id=>controls.querySelector('[data-do='+id+']')
-  const save=button('folderSave'),choose=button('folderChoose'),forget=button('folderForget')
-  const download=button('savePng'),pick=button('pickPng')
+  const choose=button('folderChoose'),forget=button('folderForget'),resume=button('usePicker')
+  const download=button('savePng'),pick=button('pickPng'),save=button('folderSave')||pick
+  const direct=download.onclick,single=pick?.onclick
   const owner=account
   const active=()=>controls.isConnected&&sheet.open&&owner===account&&!sessionChanged
-  let key,selected
+  let key,selected,plain=false,folders=!!panel
+  const identity=keyFor(owner).catch(()=>null)
+  function displayMode(value){
+   plain=value
+   save.lastChild.textContent=value?'下载高清图':'保存高清图'
+   download.hidden=value
+   resume.hidden=!value
+   resume.textContent=folders?(selected?'恢复原文件夹':'改用文件夹保存'):'改为每次选择位置'
+   if(panel){
+    panel.open=false
+    panel.querySelector('summary').textContent=value?'更改保存方式':selected?'更改保存位置':'其他保存方式'
+    panel.querySelector('p').textContent=value?'普通下载使用浏览器的下载位置，不会访问图片文件夹。':'选「普通下载」会记住这个选择，以后无需授权文件夹。'
+    choose.hidden=value||!selected
+    forget.hidden=!selected
+   }
+   if(value)hint.textContent='默认使用普通下载，无需授权文件夹。'
+   else if(!folders)hint.textContent=pick?'选「普通下载」后，下次不用再选位置。':'点保存可直接下载。'
+   else hint.textContent=selected?'保存到「'+selected.folder.name+'」':'首次请选「图片」并允许读写。下次会记住位置，无需新建文件夹。'
+  }
   function display(entry){
    selected=entry
-   choose.hidden=forget.hidden=!entry
-   panel.open=false
-   panel.querySelector('summary').textContent=entry?'更改保存位置':'其他保存方式'
-   hint.textContent=entry?'保存到「'+entry.folder.name+'」':'首次请选「图片」并允许读写。下次会记住位置，无需新建文件夹。'
+   displayMode(plain||prefersDownload(owner,key))
   }
   function busy(value){
    for(const node of controls.querySelectorAll('button'))node.disabled=value
   }
-  // 系统选择器必须在用户点按时立即打开，先读好位置，普通下载始终独立可用。
+  // 下载和系统选择器都在点按中同步调用。仅主动选择「普通下载」改变偏好。
+  save.disabled=true
+  download.onclick=async()=>{
+   if(!active()||direct()===false)return
+   plain=true
+   const persisted=rememberDownload(owner,await identity,true)
+   if(!active())return
+   displayMode(true)
+   hint.textContent=persisted?'已记住普通下载，可在「下载」中查找图片。':'本页已改用普通下载，浏览器暂时无法长期记住。'
+  }
+  resume.onclick=()=>{
+   if(!active())return
+   const persisted=rememberDownload(owner,key,false)
+   displayMode(false)
+   if(!persisted)hint.textContent='本页已切换保存方式，浏览器暂时无法长期记住。'
+  }
+  save.onclick=()=>{
+   if(!active()||save.disabled)return
+   // 同一账号的另一页也可能刚选过普通下载，不再弹授权窗口。
+   if(plain||prefersDownload(owner,key)){
+    if(!plain)displayMode(true)
+    return direct()
+   }
+   if(!folders)return single?single():direct()
+   return saveImage(!selected)
+  }
+  // 先读好位置，普通下载始终独立可用。
   let timeout
   try{
    const entry=await Promise.race([
-    keyFor(owner).then(id=>{key=id;return store(key)}),
+    identity.then(id=>{key=id;return folders&&id?store(id):null}),
     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('读取位置超时')),2000)})
    ])
    if(!active())return
+   if(!key)throw Error()
    display(entry)
   }catch{
-   // 本机存储可能被禁用。保留普通下载和单次另存入口。
-   hint.textContent=pick?'浏览器无法记住位置，请确认这次的保存位置。':'浏览器无法记住位置，点保存可直接下载。'
-   save.onclick=pick?pick.onclick:download.onclick
-   if(pick)pick.hidden=true
-   else panel.hidden=true
-   save.disabled=false
+   folders=false
+   display(null)
+   if(panel){
+    if(pick)pick.hidden=true
+    else panel.hidden=true
+   }
    return
   }finally{
    clearTimeout(timeout)
+   save.disabled=false
   }
+  if(!folders)return
   choose.disabled=false
   forget.onclick=async()=>{
    if(!active()||forget.disabled)return
@@ -92,7 +156,7 @@ const CardFolder=(()=>{
    try{
     await store(key,'delete')
     display(null)
-    hint.textContent='已忘记位置，原图保留。下次保存时再选文件夹。'
+    hint.textContent=plain?'已忘记文件夹，仍使用普通下载。':'已忘记位置，原图保留。下次保存时再选文件夹。'
    }catch{hint.textContent='暂时无法忘记文件夹，请稍后再试。'}
    finally{busy(false)}
   }
@@ -109,12 +173,16 @@ const CardFolder=(()=>{
      folder=selected.folder
      // 另一页可能已更换或忘记这个文件夹，先确认仍然是按钮所指的位置。
      const latest=await store(key)
+     if(!active())return
+     if(prefersDownload(owner,key)){
+      displayMode(true)
+      return direct()
+     }
      if(latest?.token!==selected.token){
       display(latest)
       hint.textContent=latest?'保存位置已变为「'+latest.folder.name+'」，请确认后再存。':'保存位置已清除，请重新选择文件夹。'
       return
      }
-     if(!active())return
      const mode={mode:'readwrite'}
      if(await folder.queryPermission(mode)!=='granted'&&await folder.requestPermission(mode)!=='granted'){
       throw Error('文件夹未授权')
@@ -146,8 +214,6 @@ const CardFolder=(()=>{
    }finally{busy(false)}
   }
   choose.onclick=()=>saveImage(true)
-  save.onclick=()=>saveImage(!selected)
-  save.disabled=false
  }
  return {options,bind}
 })()

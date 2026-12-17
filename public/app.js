@@ -609,7 +609,7 @@ function pictureControls(hd=false){
  const note='<p class="meta" role="status">正在生成图片…</p>'
  if(remember||canPick){
   const save=btn(remember?'folderSave':'pickPng','保存高清图','primary','download','disabled')
-  const normal=btn('savePng','普通下载','text','','disabled')
+  const normal=btn('savePng','普通下载','text','','disabled')+btn('usePicker','恢复选择位置','text','','hidden')
   const more=remember?CardFolder.options(canPick,normal):`<div class="picture-location">${normal}</div>`
   return `<div class="picture-tools picture-android"><div class="pair">${save+share}</div>${note+more}</div>`
  }
@@ -696,13 +696,14 @@ function presentPicture(canvas,filename,feature,retry){
     hint.textContent=apple?'下载后到「文件」中查找。想存到「照片」，可长按下图。':
      android?'请到「下载」中找「'+filename+'」。也可长按下图下载。':
      '可在「下载内容」中查找 PNG。'
-   }catch{hint.textContent='未能打开下载。'+longPress}
+   }catch{hint.textContent='未能打开下载。'+longPress;return false}
   }
   if(pick){
    pick.disabled=false
    pick.onclick=()=>pickPicture(pick,hint,blob,filename)
   }
-  if(folder)CardFolder.bind(controls,blob,filename)
+  const methods=android&&(folder||pick)&&typeof CardFolder!=='undefined'
+  if(methods)CardFolder.bind(controls,blob,filename)
   if(!navigator.canShare||!navigator.share||typeof File!=='function')return
   // 预先准备好单张 PNG。点击时立即调起系统菜单，不附带网址、标题或配文。
   let files
@@ -716,7 +717,7 @@ function presentPicture(canvas,filename,feature,retry){
   share.onclick=async()=>{
    if(share.disabled)return
    share.disabled=true
-   if(!folder)hint.textContent=guide
+   if(!methods)hint.textContent=guide
    try{await navigator.share({files})}
    catch(error){if(error?.name!=='AbortError')hint.textContent='当前浏览器无法分享图片。'+longPress}
    finally{share.disabled=false}
@@ -1704,7 +1705,7 @@ function poster(data){
  const buttons=sheet.querySelectorAll('[data-scene]')
  picture.addEventListener('click',event=>{
   const button=event.target.closest('.picture-tools button')
-  if(!button||button.dataset.do==='folderForget')return
+  if(!button||button.dataset.do==='folderForget'||button.dataset.do==='usePicker')return
   const issue=Availability.check(db,availabilityEntries(),data.slots)
   if(issue){event.stopPropagation();picture.querySelector('.meta').textContent=issue}
  },true)

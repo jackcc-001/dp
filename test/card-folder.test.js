@@ -8,8 +8,9 @@ const app=readFileSync(require.resolve('../public/app.js'),'utf8')
 const source=folderSource+'\n'+app.slice(app.indexOf('function pictureControls('),app.indexOf('async function pickPicture('))
 const error=name=>Object.assign(Error(name),{name})
 
-function phone(){
+function phone(preferences=new Map()){
  const records=new Map(),files=new Map(),picks=[],requests=[],downloads=[],single=[]
+ const localStorage={getItem:k=>preferences.get(k)??null,setItem:(k,v)=>preferences.set(k,v),removeItem:k=>preferences.delete(k)}
  const folder={
   name:'Pictures',permission:'granted',
   async queryPermission(){return this.permission},
@@ -45,27 +46,29 @@ function phone(){
   return request
  }}
  const window={showSaveFilePicker(){},async showDirectoryPicker(options){picks.push(options);return folder}}
- const state={window,indexedDB,account:'',sessionChanged:false,sheet:{open:true},crypto,TextEncoder,setTimeout,clearTimeout,
+ const state={window,indexedDB,localStorage,account:'',sessionChanged:false,sheet:{open:true},crypto,TextEncoder,setTimeout,clearTimeout,
   navigator:{userAgent:'Android Chrome'},btn:(id,label,kind)=>id+' '+label+' '+kind}
  const api=runInNewContext(source+'\n;({CardFolder,pictureControls})',state)
  async function open(data='第一张'){
   const nodes={},summary={},note={},hint={},blob=new Blob([data],{type:'image/png'})
-  const panel={querySelector:s=>s==='summary'?summary:note}
-  for(const id of ['folderSave','folderChoose','folderForget','savePng','pickPng','sharePng']){
-   nodes[id]={disabled:['folderSave','folderChoose'].includes(id),hidden:['folderForget','folderChoose'].includes(id)}
+  const panel=window.showDirectoryPicker?{querySelector:s=>s==='summary'?summary:note}:null
+  for(const id of ['folderSave','folderChoose','folderForget','savePng','pickPng','sharePng','usePicker']){
+   if(!panel&&id.startsWith('folder'))continue
+   nodes[id]={lastChild:{},disabled:['folderSave','folderChoose'].includes(id),hidden:['folderForget','folderChoose','usePicker'].includes(id)}
   }
   nodes.savePng.onclick=()=>downloads.push(blob)
   nodes.pickPng.onclick=()=>single.push(blob)
   const controls={isConnected:true,querySelectorAll:()=>Object.values(nodes),
    querySelector:s=>s==='.card-folder'?panel:s==='.meta'?hint:nodes[s.slice(9,-1)]}
   const pending=api.CardFolder.bind(controls,blob,'东京可约-樱花.png')
-  assert.equal(nodes.folderSave.disabled,true)
+  const primary=nodes.folderSave||nodes.pickPng
+  assert.equal(primary.disabled,true)
   await pending
   assert.equal(nodes.savePng.disabled,false)
-  assert.equal(nodes.folderSave.disabled,false)
-  return {...nodes,hint,controls,summary,blob,panel}
+  assert.equal(primary.disabled,false)
+  return {...nodes,primary,hint,controls,summary,blob,panel}
  }
- return {records,files,picks,requests,downloads,single,folder,state,open,api}
+ return {records,files,picks,requests,downloads,single,folder,state,open,api,preferences}
 }
 
 test('安卓主按钮直接保存，高级选项保留单次另存、普通下载和更换位置',()=>{
@@ -110,12 +113,16 @@ test('首次选择建议图片目录，重开直接新增同名主题的高清�
  assert.equal(requests.length,0)
  assert.deepEqual([...files.values()],[first.blob,next.blob])
  for(const name of files.keys())assert.match(name,/^东京可约-樱花-[0-9a-f]+\.png$/)
- next.savePng.onclick()
+ await next.savePng.onclick()
  assert.deepEqual(downloads,[next.blob])
+ assert.equal(next.primary.lastChild.textContent,'下载高清图')
  await next.folderForget.onclick()
  assert.equal(records.size,0)
  assert.equal(files.size,2)
- assert.equal((await open()).savePng.hidden,false)
+ const reopened=await open()
+ assert.equal(reopened.primary.lastChild.textContent,'下载高清图')
+ reopened.usePicker.onclick()
+ assert.equal(reopened.savePng.hidden,false)
  await first.folderSave.onclick()
  assert.equal(files.size,2)
  assert.equal(first.folderForget.hidden,true)
@@ -195,7 +202,98 @@ test('读取位置超时也能普通下载，未读取到常用目录时不在�
  state.setTimeout=fn=>setTimeout(fn,1)
  const view=await open()
  assert.equal(view.folderChoose.hidden,true)
- view.savePng.onclick()
+ await view.savePng.onclick()
  assert.deepEqual(downloads,[view.blob])
  assert.equal(files.size,0)
+})
+
+test('拒绝授权后明确选普通下载，本次同步下载，重开和另一页都不再请求权限',async()=>{
+ const phoneA=phone()
+ const {open,state,picks,requests,downloads,preferences}=phoneA
+ const earlier=await open()
+ const view=await open('主图')
+ state.window.showDirectoryPicker=async()=>{throw error('AbortError')}
+ await view.primary.onclick()
+ assert.equal(preferences.size,0)
+ assert.equal(view.panel.open,true)
+ const saving=view.savePng.onclick()
+ assert.deepEqual(downloads,[view.blob])
+ await saving
+ assert.equal(view.primary.lastChild.textContent,'下载高清图')
+ assert.equal(view.usePicker.hidden,false)
+ assert.equal(view.savePng.hidden,true)
+ assert.match(view.hint.textContent,/已记住普通下载/)
+ await earlier.primary.onclick()
+ assert.deepEqual(downloads,[view.blob,earlier.blob])
+ assert.equal(picks.length+requests.length,0)
+ const again=phone(preferences)
+ const reopened=await again.open('新图')
+ assert.match(reopened.hint.textContent,/普通下载/)
+ await reopened.primary.onclick()
+ assert.deepEqual(again.downloads,[reopened.blob])
+ assert.equal(again.picks.length+again.requests.length+again.single.length,0)
+ reopened.usePicker.onclick()
+ assert.equal(preferences.size,0)
+ assert.equal(again.picks.length,0)
+ await reopened.primary.onclick()
+ assert.equal(again.picks.length,1)
+ assert.equal(again.files.size,1)
+})
+
+test('普通下载按账号和访客隔离。仅这次另存不改变偏好，旧目录可恢复且不会被自动授权',async()=>{
+ const {state,open,preferences,records,folder,requests,picks,downloads,single,files}=phone()
+ state.account='example-owner'
+ const first=await open()
+ await first.primary.onclick()
+ const saved=[...records.values()][0]
+ folder.permission='denied'
+ await first.savePng.onclick()
+ assert.ok(![...preferences.keys()][0].includes('example-owner'))
+ assert.equal([...records.values()][0],saved)
+ state.account=''
+ assert.equal((await open()).usePicker.hidden,true)
+ state.account='second'
+ assert.equal((await open()).usePicker.hidden,true)
+ state.account='example-owner'
+ const next=await open('下一张')
+ await next.pickPng.onclick()
+ assert.deepEqual(single,[next.blob])
+ await next.primary.onclick()
+ assert.equal(picks.length,1)
+ assert.equal(requests.length,0)
+ assert.equal(files.size,1)
+ assert.deepEqual(downloads,[first.blob,next.blob])
+ next.usePicker.onclick()
+ assert.match(next.hint.textContent,/Pictures/)
+ folder.permission='granted'
+ await next.primary.onclick()
+ assert.equal(files.size,2)
+ assert.equal(picks.length,1)
+})
+
+test('仅支持单文件保存的安卓也可记住普通下载，选择恢复后才再开选择器',async()=>{
+ const {state,open,single,downloads}=phone()
+ delete state.window.showDirectoryPicker
+ const first=await open()
+ await first.savePng.onclick()
+ const next=await open()
+ await next.primary.onclick()
+ assert.deepEqual(downloads,[first.blob,next.blob])
+ assert.equal(single.length,0)
+ next.usePicker.onclick()
+ await next.primary.onclick()
+ assert.deepEqual(single,[next.blob])
+})
+
+test('偏好写入受限时只记在本页，换背景后仍可继续普通下载',async()=>{
+ const {state,open,preferences,picks,requests,downloads}=phone()
+ state.localStorage.setItem=()=>{throw error('QuotaExceededError')}
+ const view=await open()
+ await view.savePng.onclick()
+ assert.match(view.hint.textContent,/本页.*无法长期记住/)
+ assert.equal(preferences.size,0)
+ const next=await open('换背景')
+ await next.primary.onclick()
+ assert.deepEqual(downloads,[view.blob,next.blob])
+ assert.equal(picks.length+requests.length,0)
 })
