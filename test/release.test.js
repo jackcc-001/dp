@@ -7,6 +7,7 @@ const {tmpdir} = require('node:os')
 const {releaseFiles,writeRelease} = require('../scripts/release')
 const {start} = require('../scripts/dev')
 const config = require('../vercel.json')
+const cardImages = ['fuji','tower','street','sakura'].flatMap(scene=>[`card-${scene}.webp`,`card-${scene}-sm.webp`])
 
 function sample(t) {
   const temp = fs.mkdtempDisposableSync(path.join(tmpdir(),'walkbook-release-'))
@@ -19,7 +20,7 @@ function sample(t) {
     <link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="style.css?v=342">
     <script src="/updates.js"></script><script src="app.js?v=342"></script></html>`)
   fs.writeFileSync(path.join(dir,'manifest.webmanifest'),JSON.stringify({id:'/',icons:[{src:'/icon-192.png'}]}))
-  for (const file of ['app.js','updates.js','style.css','icon-192.png','walk.webp','ginza.webp']) {
+  for (const file of ['app.js','updates.js','style.css','icon-192.png','walk.webp','ginza.webp',...cardImages]) {
     fs.writeFileSync(path.join(dir,file),file)
   }
   return root
@@ -40,17 +41,18 @@ test('产物和版本标记可重复生成，同号的前端改动也能识别',
   assert.equal(JSON.parse(output('manifest.webmanifest')).id,'/')
   assert.equal(output('icon-192.png'),'icon-192.png')
   assert.equal(output('walk.webp'),'walk.webp')
-  for (const name of ['.env.local','backup.json','unused.js']) fs.writeFileSync(source(name),'excluded')
+  for (const name of ['.env.local','backup.json','unused.js','card-draft.webp']) fs.writeFileSync(source(name),'excluded')
   writeRelease(root)
   assert.equal(output('index.html'),html)
   assert.deepEqual(JSON.parse(output('version.json')),initial)
   assert.deepEqual(fs.readdirSync(path.join(root,'dist')).sort(),[
-    'app.js','ginza.webp','icon-192.png','index.html','manifest.webmanifest','style.css','updates.js','version.json','walk.webp'
-  ])
+    'app.js','ginza.webp','icon-192.png','index.html','manifest.webmanifest','style.css','updates.js','version.json','walk.webp',...cardImages
+  ].sort())
   let previous = initial.build
-  for (const file of ['app.js','style.css','updates.js','walk.webp']) {
+  for (const file of ['app.js','style.css','updates.js','walk.webp',...cardImages]) {
     fs.appendFileSync(source(file),'changed')
     writeRelease(root)
+    assert.equal(output(file),file+'changed')
     const next = JSON.parse(output('version.json'))
     assert.equal(next.version,initial.version)
     assert.notEqual(next.build,previous)
@@ -79,6 +81,15 @@ test('本机 GET 和 HEAD 与发布产物一致，页面和版本信息均不缓
   assert.equal(config.outputDirectory,'dist')
   assert.equal(JSON.parse(files.get('version.json')).version,require('../package.json').version)
   assert.equal(JSON.parse(files.get('manifest.webmanifest')).id,'/')
+  for (const name of cardImages) {
+    assert.ok(!files.get('index.html').includes(name),'首页无需预载 '+name)
+    const response = await fetch(origin+'/'+name)
+    assert.equal(response.status,200)
+    assert.equal(response.headers.get('content-type'),'image/webp')
+    const image = Buffer.from(await response.arrayBuffer())
+    assert.equal(image.toString('ascii',8,12),'WEBP')
+    assert.deepEqual(image,files.get(name))
+  }
   for (const url of ['/','/index.html','/version.json']) {
     const rule = config.headers.find(rule=>rule.source===url)
     assert.ok(rule.headers.some(({key,value})=>key==='Cache-Control' && value==='no-store'))

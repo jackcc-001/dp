@@ -600,16 +600,16 @@ function releasePreview(){
  if(previewUrl)URL.revokeObjectURL(previewUrl)
  previewUrl=''
 }
-function pictureControls(){
+function pictureControls(hd=false){
  const apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
- const download=btn('savePng',apple?'下载文件':'下载 PNG',apple?'plain':'primary','download','disabled')
+ const download=btn('savePng',hd?'下载高清图':apple?'下载文件':'下载 PNG',apple?'plain':'primary','download','disabled')
  const share=btn('sharePng',apple?'存到相册':'系统分享',apple?'primary':'secondary','share','hidden')
  return `<div class="picture-tools${apple?' picture-ios':''}">
   <p class="meta" role="status">正在生成图片…</p>
   <div class="pair">${apple?share+download:download+share}</div>
  </div>`
 }
-function presentPicture(canvas,filename,feature){
+function presentPicture(canvas,filename,feature,retry){
  const controls=sheet.querySelector('.picture-tools')
  const apple=controls.classList.contains('picture-ios')
  if(apple)canvas.before(controls)
@@ -618,12 +618,21 @@ function presentPicture(canvas,filename,feature){
  const share=controls.querySelector('[data-do=sharePng]')
  canvas.toBlob(blob=>{
   if(!canvas.isConnected||!sheet.open)return
-  if(!blob){hint.textContent='图片生成失败，请重新制作。';return}
+  if(!blob){
+   if(retry)return retry()
+   hint.textContent='图片生成失败，请重新制作。';return
+  }
   const preview=new Image()
   preview.className='preview-img'
   preview.alt=canvas.getAttribute('aria-label')
+  if(feature==='poster'){
+   // 图片解码期间就占好位置，避免下载按钮突然移动。
+   preview.width=canvas.width
+   preview.height=canvas.height
+  }
   preview.src=previewUrl=URL.createObjectURL(blob)
   canvas.replaceWith(preview)
+  if(feature==='poster')canvas.width=canvas.height=0
   hint.textContent=apple?'长按下图保存到「照片」，也可以下载 PNG 文件。':'长按上图，选择「保存图片」或「下载图片」。'
   recordUse(feature)
   download.disabled=false
@@ -1425,7 +1434,7 @@ function availability(previous,mode='poster'){
    data.kind=services.join(' · ')
    if(data.kind.length>CardOptions.limit)return '服务名称较长，精简一下再生成吧。'
   }
-  const draft={...data,period,focused,slots,rate:quote?!!data.rate:undefined,originalIntro:originalIntro?.()}
+  const draft={...data,period,focused,slots,scene:previous?.scene,rate:quote?!!data.rate:undefined,originalIntro:originalIntro?.()}
   if(reply)availabilityReply(draft,(draft.rate?quote:'')+(data.showMinimum?minimum+'。':''))
   else poster(draft)
  })
@@ -1534,7 +1543,7 @@ function availability(previous,mode='poster'){
   renderSlots(picked)
  }
  function editHours(pricing=false){
-  const current={...Object.fromEntries(new FormData(node)),period,focused,slots:selected(),rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
+  const current={...Object.fromEntries(new FormData(node)),period,focused,slots:selected(),scene:previous?.scene,rate:quote?!!node.elements.rate?.checked:undefined,originalIntro:originalIntro?.()}
   defaultsEditor(()=>availability(current,mode),false,pricing===true)
  }
  if(!reply)get('#offerPrefs').onclick=()=>editHours(true)
@@ -1585,20 +1594,23 @@ function availabilityReply(data,quote){
 }
 function poster(data){
  const windows=availabilityWindows(data.slots)
- const {date,start,end}=windows[0]
  const {city,zone}=db.region
  const {name='',about=''}=data.include?data:{}
  const {quote,terms}=publicOffer(data)
  const text=Book.captions({city,zone,name,about,kind:data.kind,windows,quote,terms})
  const local=zone==='Asia/Tokyo'?'日本时间':city+'当地时间'
+ const themes=AvailabilityCard.themes(zone)
+ const asset=src=>src.startsWith('card-')?src+'?v='+(document.documentElement.dataset.build||'372'):src
+ const alt=escapeText([city,'可约',data.kind,local,...windows.map(s=>s.date+' '+s.start+' – '+s.end),name,about,quote,terms].filter(Boolean).join(' '))
  modal('我的可约卡',`<div class="poster-shelf">
- <canvas width="1080" height="1440" id="poster" class="preview-img" role="img" aria-label="${escapeText([city,data.kind,local,...windows.map(s=>s.date+' '+s.start+' – '+s.end),name,about,quote,terms].filter(Boolean).join(' '))}"></canvas>
- ${pictureControls()}
+ <div class="row"><strong>选背景</strong><small id="posterSize" role="status"></small></div>
+ <div class="poster-themes" role="group" aria-label="选择可约卡背景">${themes.map(t=>`<button type="button" data-scene="${t.id}"><img src="${asset(t.thumb)}" alt="">${t.label}</button>`).join('')}</div>
+ <p id="posterNotice" class="meta" role="status" hidden></p>
+ <div id="posterPicture"></div>
  <div class="row caption-note"><strong>配文可编辑</strong>${btn('editPoster','修改卡片','text','edit')}</div>
  <div class="pair caption-pick">${btn('captionRed','小红书配文','secondary','edit')}${btn('captionFriends','朋友圈配文','secondary','chat')}</div>
  <div id="captionBox"><textarea id="draft" rows="7" aria-label="可编辑配文"></textarea><div class="err" role="status"></div><div class="pair">${btn('copyDraft','复制配文','primary','copy')}</div></div>
  <p class="meta">切换平台会保留修改。重新生成卡片会更新配文，不会自动发布。</p></div>`)
- const canvas=get('#poster'),ctx=canvas.getContext('2d'),image=new Image()
  const drafts={...text}
  const editor=get('#draft')
  let current=''
@@ -1627,79 +1639,52 @@ function poster(data){
  get('[data-do=copyDraft]').onclick=()=>{
   if(!checkDraft())copyAvailability(editor,feedback,data.slots)
  }
- const tools=sheet.querySelector('.picture-tools')
- tools.addEventListener('click',event=>{
-  if(!event.target.closest('button'))return
+ const picture=get('#posterPicture'),notice=get('#posterNotice'),size=get('#posterSize')
+ const buttons=sheet.querySelectorAll('[data-scene]')
+ picture.addEventListener('click',event=>{
+  if(!event.target.closest('.picture-tools button'))return
   const issue=Availability.check(db,availabilityEntries(),data.slots)
-  if(issue){event.stopPropagation();tools.querySelector('.meta').textContent=issue}
+  if(issue){event.stopPropagation();picture.querySelector('.meta').textContent=issue}
  },true)
- function draw(){
-  if(!canvas.isConnected)return
-  const measure=text=>ctx.measureText(text).width
-  ctx.font='40px sans-serif'
-  const sections=[]
-  function section(label,heading,body){
-   const lines=body?body.split(/\s*\n\s*/).flatMap(text=>CardOptions.wrap(text,936,measure)):[]
-   sections.push({label,heading,lines,height:72+(lines.length?14+lines.length*54:0)})
+ function show(theme){
+  data.scene=theme.id
+  for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.scene===theme.id))
+  releasePreview()
+  notice.hidden=true
+  size.textContent=''
+  // 每次更换背景都替换画布和保存按钮。晚返回的图片和 PNG 不得覆盖当前选择。
+  picture.innerHTML=`<canvas width="108" height="144" id="poster" class="preview-img" role="img" aria-label="${alt}"></canvas>${pictureControls(true)}`
+  const canvas=get('#poster'),image=new Image()
+  const timer=setTimeout(()=>render(null),8000)
+  function render(background){
+   clearTimeout(timer)
+   image.onload=image.onerror=null
+   if(!canvas.isConnected||!sheet.open)return
+   if(!background){
+    notice.textContent='背景暂时没加载好，已用纯色排版。点选同一背景可重试。'
+    notice.hidden=false
+   }
+   function generate(scale){
+    if(!canvas.isConnected||!sheet.open)return
+    function retry(){
+     if(scale>1)return generate(1)
+     size.textContent=''
+     picture.querySelector('.meta').textContent='图片生成失败，请重新选择背景或减少时段后再试。'
+    }
+    try{
+     AvailabilityCard.draw(canvas,theme,background,{city,kind:data.kind,windows,local,name,about,quote,terms},scale)
+     size.textContent='PNG · '+canvas.width+' × '+canvas.height
+     presentPicture(canvas,city+'可约-'+data.slots[0].date+'-'+theme.label+'.png','poster',retry)
+    }catch{retry()}
+   }
+   generate(1.5)
   }
-  if(name||about)section('关于我',name,about)
-  if(quote||terms)section(quote?'报价与要求':'预约说明',quote,terms)
-  if(!sections.length)section('出发前','这次想去哪里？','告诉我想去的地方，一起商量怎么走。')
-  const detailsHeight=sections.reduce((sum,s)=>sum+s.height,0)+(sections.length-1)*32
-  ctx.font='bold 54px serif'
-  const titles=CardOptions.titleLines(data.kind,944,measure)
-  const size=Math.min(titles.length>1?64:76,Math.floor(54*944/Math.max(...titles.map(measure))))
-  const leading=size+20,extra=(titles.length-1)*leading
-  // 多时段优先缩短插画，保留时间与介绍的字号。旧备份介绍特别长时延展画布。
-  const n=windows.length,step=n>10?56:n>7?62:n>4?70:88
-  const panel=Math.max(244,44+n*step)
-  const base=238+extra+panel+48+detailsHeight+64
-  const imageH=Math.max(180,Math.min(492,1440-base))
-  const top=imageH+238+extra
-  canvas.height=Math.max(1440,base+imageH)
-  ctx.fillStyle='#fffaef';ctx.fillRect(0,0,1080,canvas.height)
-  if(image.naturalWidth){
-   const scale=Math.max(1080/image.naturalWidth,imageH/image.naturalHeight)
-   const width=image.naturalWidth*scale,height=image.naturalHeight*scale
-   ctx.save();ctx.beginPath();ctx.rect(0,0,1080,imageH);ctx.clip()
-   ctx.drawImage(image,(1080-width)*.85,(imageH-height)/2,width,height)
-   ctx.restore()
-  }
-  ctx.fillStyle='#165840';ctx.font='600 42px sans-serif';ctx.fillText(city+'  ·  可约',72,imageH+88,n>1?590:936)
-  if(n>1){
-   ctx.textAlign='right';ctx.font='38px sans-serif';ctx.fillText(local,1006,imageH+88,320)
-   ctx.textAlign='left'
-  }
-  ctx.font='bold '+size+'px serif'
-  titles.forEach((title,i)=>ctx.fillText(title,68,imageH+192+i*leading,944))
-  ctx.fillStyle='#e6f1e6';ctx.beginPath();ctx.roundRect(68,top,944,panel,32);ctx.fill()
-  ctx.fillStyle='#143e36'
-  if(n===1){
-   ctx.font='500 45px sans-serif';ctx.fillText(date,111,top+84,855)
-   ctx.font='bold 72px sans-serif';ctx.fillText(start+' – '+end,106,top+192,536)
-   ctx.font='38px sans-serif';ctx.fillStyle='#516d60';ctx.textAlign='right';ctx.fillText(local,967,top+187,300)
-   ctx.textAlign='left'
-  }else{
-   windows.forEach((s,i)=>{
-    const y=top+(panel-n*step)/2+(i+.5)*step+14
-    ctx.font='500 38px sans-serif';ctx.fillText(s.date,108,y,470)
-    ctx.textAlign='right';ctx.font='bold 44px sans-serif';ctx.fillText(s.start+' – '+s.end,970,y,368)
-    ctx.textAlign='left'
-   })
-  }
-  let y=top+panel+48
-  for(const {label,heading,lines,height} of sections){
-   const width=label.length*36+58
-   ctx.fillStyle='#f9e7c5';ctx.beginPath();ctx.roundRect(68,y,width,72,36);ctx.fill()
-   ctx.fillStyle='#825223';ctx.font='600 36px sans-serif';ctx.fillText(label,97,y+49)
-   ctx.fillStyle='#183c33';ctx.font='bold 44px sans-serif';ctx.fillText(heading,94+width,y+51,910-width)
-   ctx.font='40px sans-serif';ctx.fillStyle='#48655b'
-   lines.forEach((line,i)=>ctx.fillText(line,72,y+126+i*54,936))
-   y+=height+32
-  }
-  presentPicture(canvas,city+'可约-'+data.slots[0].date+'.png','poster')
+  image.onload=()=>render(image)
+  image.onerror=()=>render(null)
+  image.src=asset(theme.src)
  }
- image.onload=draw;image.onerror=draw;image.src=zone==='Asia/Tokyo'?'ginza.webp':'walk.webp'
+ buttons.forEach((button,i)=>{button.onclick=()=>show(themes[i])})
+ show(themes.find(t=>t.id===data.scene)||themes[0])
 }
 
 async function action(command,tripId){

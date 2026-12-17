@@ -107,3 +107,32 @@ test('关闭卡片后才完成的图片不会替换新内容或上报使用',()=
  assert.equal(view.canvas.preview,undefined)
  assert.deepEqual(view.uses,[])
 })
+
+test('换背景后旧画布延迟完成也不能下载，当前预览在图片解码前已预留原始比例',()=>{
+ const old=picture()
+ old.canvas.isConnected=false
+ old.canvas.finish()
+ assert.equal(old.canvas.preview,undefined)
+ assert.equal(old.download.disabled,true)
+ assert.deepEqual(old.uses,[])
+ const view=picture({userAgent:'Android Chrome'},'东京可约-樱花.png')
+ assert.match(view.actions.pictureControls(true),/下载高清图/)
+ view.canvas.width=1620
+ view.canvas.height=2160
+ view.canvas.finish()
+ assert.deepEqual([view.canvas.preview.width,view.canvas.preview.height],[1620,2160])
+ assert.equal(view.canvas.width,0)
+ view.download.onclick()
+ assert.deepEqual(view.downloads,[['blob:preview','东京可约-樱花.png']])
+})
+
+test('高清 PNG 编码失败时可重试，未完成的图片不允许下载或分享',()=>{
+ const view=picture()
+ view.canvas.toBlob=fn=>fn(null)
+ let retries=0
+ view.actions.presentPicture(view.canvas,'东京可约.png','poster',()=>retries++)
+ assert.equal(retries,1)
+ assert.equal(view.download.disabled,true)
+ assert.equal(view.share.hidden,true)
+ assert.deepEqual(view.uses,[])
+})

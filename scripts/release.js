@@ -26,6 +26,11 @@ function releaseFiles(root=project) {
   for (const icon of JSON.parse(include('manifest.webmanifest')).icons) include(icon.src)
   include('walk.webp')
   include('ginza.webp')
+  // 可约卡只在制卡时按需取图，原图和缩略图都参与构建标记。
+  for (const scene of ['fuji','tower','street','sakura']) {
+    include(`card-${scene}.webp`)
+    include(`card-${scene}-sm.webp`)
+  }
 
   // 对原始内容计算标记，同一版本的小修正也能被已经打开的页面识别。
   const hash = createHash('sha256').update(version)

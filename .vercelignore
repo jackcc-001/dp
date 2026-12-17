@@ -5,6 +5,7 @@ dist/
 local-data/
 data/
 backups/
+card-previews/
 *.sqlite*
 *.log
 *.zip

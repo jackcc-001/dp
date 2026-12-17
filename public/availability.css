@@ -1,3 +1,10 @@
+.poster-themes{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px;margin:10px 0 16px}
+.poster-themes button{display:flex;flex-direction:column;gap:4px;padding:2px 2px 5px;border-radius:10px;background:#f4f5f1;color:#495f54;font-size:clamp(.6875rem,3.2vw,.8125rem)}
+.poster-themes button[aria-pressed=true]{background:var(--sage);box-shadow:inset 0 0 0 2px var(--green);color:var(--green);font-weight:700}
+.poster-themes img{display:block;width:100%;aspect-ratio:1.38;object-fit:cover;object-position:65% center;border-radius:8px 8px 4px 4px}
+.poster-themes [data-scene=original] img{object-position:75% center}
+#posterPicture .preview-img{width:min(100%,max(265px,38dvh));max-height:none;height:auto;background:#f8f5ed;border-radius:7px;box-shadow:0 3px 15px #5235091c}
+#posterNotice{margin-bottom:12px;color:var(--gold)}
 .slot-form>.fields{gap:12px}
 .slot-picker .meta{display:block}
 .slot-toolbar{justify-content:flex-start;gap:4px 10px;flex-wrap:wrap}
